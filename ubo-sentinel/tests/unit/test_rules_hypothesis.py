@@ -398,3 +398,62 @@ def test_a_range_never_claims_more_than_its_values_would(case, pack, data):
     assert ranged.recommendation in (result.recommendation, "REVIEW")
     assert set(ranged.blocked_set) <= set(result.blocked_set)
     assert set(result.blocked_set) <= set(ranged.blocked_set) | set(ranged.possibly_blocked_set)
+
+
+# --- Step 20: packs that define regimes --------------------------------------------------
+
+REGIME_PACKS = st.builds(
+    lambda pack, related, blocks: RulePack.model_validate(
+        {
+            **pack.model_dump(),
+            "aggregate_related": {"family": related, "associate": related},
+            "control_blocks": blocks,
+        }
+    ),
+    PACKS,
+    st.sampled_from(["review", "ignore"]),
+    st.sampled_from([[], ["directorship"]]),
+)
+
+
+@given(cases(), REGIME_PACKS, st.data())
+@settings(max_examples=300, deadline=None)
+def test_a_relation_never_blocks_and_never_clears(case, pack, data):
+    """RELATED_TO edges between upward nodes: the blocked set is the same, and what
+    changes is only that more may be reviewed."""
+    subgraph, matches = case
+    upward = sorted(subgraph.depth_up)
+    pairs = data.draw(
+        st.lists(
+            st.tuples(st.sampled_from(upward), st.sampled_from(upward)).filter(
+                lambda pair: pair[0] < pair[1]
+            ),
+            unique=True,
+            max_size=4,
+        )
+    )
+    related = [edge(a, b, rel="RELATED_TO") for a, b in pairs]
+    wider = subgraph.model_copy(update={"edges": [*subgraph.edges, *related]})
+    engine = RuleEngine(pack)
+    before, after = engine.evaluate(subgraph, matches), engine.evaluate(wider, matches)
+    assert after.blocked_set == before.blocked_set
+    assert set(after.possibly_blocked_set) >= set(before.possibly_blocked_set)
+    assert SEVERITY[after.recommendation] >= SEVERITY[before.recommendation]
+    if pack.aggregate_blocked_owners or pack.aggregate_related.reviewed == frozenset():
+        assert after == before
+
+
+@given(cases(), PACKS)
+@settings(max_examples=300, deadline=None)
+def test_control_that_blocks_only_adds_to_the_sets(case, pack):
+    """Blocking on a kind of control never takes a node out of a set, and never
+    lowers the recommendation below what control as a link gave."""
+    subgraph, matches = case
+    linked = RuleEngine(pack).evaluate(subgraph, matches)
+    blocking = RulePack.model_validate({**pack.model_dump(), "control_blocks": ["directorship"]})
+    result = RuleEngine(blocking).evaluate(subgraph, matches)
+    assert set(result.blocked_set) >= set(linked.blocked_set)
+    flagged = set(result.blocked_set) | set(result.possibly_blocked_set)
+    assert flagged >= set(linked.blocked_set) | set(linked.possibly_blocked_set)
+    if linked.recommendation == "ESCALATE":
+        assert result.recommendation == "ESCALATE"

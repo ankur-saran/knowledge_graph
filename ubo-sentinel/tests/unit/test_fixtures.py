@@ -283,8 +283,13 @@ def test_every_recommendation_reason_and_gap_is_covered(gold):
     # A second source of stakes arrives with documents (Step 15): rows for it in t0
     # would move every decision id, so its tests build their own (test_document_extraction).
     # A range (Step 16) is in no fixture file, which keep their bytes: the pack scenarios
-    # (PACK-10 to PACK-15) and tests/unit/test_silver.py cover it.
-    assert {gap.code for gap in gaps} == set(get_args(GapCode)) - {"CONFLICTING_PCT", "PCT_RANGE"}
+    # (PACK-10 to PACK-15) and tests/unit/test_silver.py cover it. No fixture program is
+    # one a pack ignores (Step 20): PACK-21 and tests/unit/test_rules.py cover it.
+    assert {gap.code for gap in gaps} == set(get_args(GapCode)) - {
+        "CONFLICTING_PCT",
+        "PCT_RANGE",
+        "PROGRAM_NOT_APPLIED",
+    }
     assert {gap.decision_relevant for gap in gaps} == {True, False}
     assert {s.suite for s in gold} == {"rules", "pipeline"}
 
@@ -300,11 +305,14 @@ def test_every_enum_value_appears_in_the_fixtures(entities, relationships, repex
         (row.status, row.lei_status) for row in entities
     }
     assert {row.entity_type for row in entities} == set(get_args(EntityType))
-    assert {row.rel_type for row in relationships} == set(get_args(RelType))
+    # A family or associate relation (Step 20) is in no fixture file, which keep their
+    # bytes: the real-format samples, the pack scenarios and test_rules.py cover it.
+    assert {row.rel_type for row in relationships} == set(get_args(RelType)) - {"RELATED_TO"}
     # The control bases Companies House states (Step 17) are in no fixture file, which
     # keep their bytes: tests/unit/test_companies_house.py covers them.
     companies_house = {"board_appointment", "significant_influence"}
-    assert {row.basis for row in relationships} == set(get_args(Basis)) - companies_house
+    unstated = companies_house | {"family", "associate"}
+    assert {row.basis for row in relationships} == set(get_args(Basis)) - unstated
     assert {row.is_ultimate for row in relationships} == {True, False}
     # A PSC statement is Companies House's (Step 17), likewise in no fixture file.
     assert {row.category for row in repex} == set(get_args(RepexCategory)) - {"PSC_STATEMENT"}

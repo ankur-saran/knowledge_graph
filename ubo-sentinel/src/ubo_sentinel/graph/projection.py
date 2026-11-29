@@ -54,8 +54,7 @@ def read_edges(
     `where` names its parameters `$2`, `$3`, ...; `$1` is the set id.
     """
     rows = store.rows(
-        f"SELECT {_EDGE_COLUMNS} FROM {table} WHERE snapshot_set_id = $1 AND ({where})"
-        " ORDER BY id",
+        f"SELECT {_EDGE_COLUMNS} FROM {table} WHERE snapshot_set_id = $1 AND ({where}) ORDER BY id",
         [store.set_id, *parameters],
     )
     return [Relationship.model_validate(fold_provenance(row)) for row in rows]

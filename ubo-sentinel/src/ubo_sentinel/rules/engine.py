@@ -666,9 +666,7 @@ class _Evaluation:
                 if not self._some(total):
                     continue
                 edges = [
-                    edge
-                    for edge in joins
-                    if edge.subject_id in uppers and edge.object_id in uppers
+                    edge for edge in joins if edge.subject_id in uppers and edge.object_id in uppers
                 ]
                 rank = (self._every(total), total.rank(), -order, uppers)
                 holding = _Holding(measure, total, tuple(hop for hop, _ in held))

@@ -51,6 +51,42 @@ def test_the_uk_and_eu_tests_need_more_than_half():
     assert packs["eu"].designation_lists == ["FX-EU-LIST", "eu_fsf"]
 
 
+def test_the_packs_state_their_regimes():
+    """Step 20: OFAC blocks every program and no control; the illustrative UK and EU
+    packs review sectoral programs, ignore travel bans and block on board appointment."""
+    packs = shipped_packs()
+    ofac = packs["ofac"]
+    assert (ofac.programs, ofac.control_blocks) == ([], [])
+    for stem in ("uk_ofsi", "eu"):
+        pack = packs[stem]
+        assert pack.control_blocks == ["board_appointment"]
+        assert [(rule.program, rule.treat) for rule in pack.programs] == [
+            ("*SECTORAL*", "review"),
+            ("*TRAVEL*", "ignore"),
+        ]
+        assert pack.aggregate_related.reviewed == {"family", "associate"}
+        assert "board" in pack.label and "sent for review" in pack.label
+    # Read only when holders' stakes are not added: by the UK pack alone.
+    assert [s for s, p in packs.items() if not p.aggregate_blocked_owners] == ["uk_ofsi"]
+    # No program the fixtures' lists hold is reviewed or ignored by any pack.
+    for program in ("FX-PROGRAM-ALPHA", "FX-PROGRAM-BRAVO", "FX-PROGRAM-EU-1"):
+        assert {pack.treatment(program) for pack in packs.values()} == {"block"}
+
+
+def test_a_relation_in_a_pack_scenario_has_a_basis_and_no_stake():
+    edge = {"upper": "A", "lower": "B", "rel": "RELATED_TO"}
+    with pytest.raises(ValueError, match="basis"):
+        _scenario(edges=[edge])
+    with pytest.raises(ValueError, match="no stake"):
+        _scenario(edges=[edge | {"basis": "family", "pct": 10}])
+    with pytest.raises(ValueError, match="may not have the basis"):
+        _scenario(edges=[{"upper": "A", "lower": "T", "rel": "CONTROLS", "basis": "family"}])
+    # Written either way round, it is one edge.
+    one = _scenario(edges=[edge | {"basis": "family"}]).subgraph().edges
+    other = _scenario(edges=[edge | {"upper": "B", "lower": "A", "basis": "family"}])
+    assert one == other.subgraph().edges
+
+
 def test_a_pack_without_a_label_hashes_as_before_the_key_existed():
     ofac = load_rule_pack(pack_path("ofac"))
     assert "label" not in ofac.model_dump()

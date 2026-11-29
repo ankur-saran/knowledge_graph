@@ -58,9 +58,10 @@ def test_the_report_counts_what_the_sources_held(con, ontology):
         "gleif_l1_addresses": 20,
         "gleif_repex": 10,
         "gleif_rr": 13,
-        "os_addresses": 15,
-        "os_entities": 16,
-        "os_relationships": 8,
+        # A relative of a designated person, and a family and an associate record (Step 20).
+        "os_addresses": 16,
+        "os_entities": 17,
+        "os_relationships": 10,
         "os_sanctions": 9,
     }
     assert report["family"] == "real"
@@ -76,6 +77,9 @@ def test_the_report_counts_what_the_sources_held(con, ontology):
     assert report["filtered"]["os_entities"] == {"UNSUPPORTED_SCHEMA": 1}
     assert report["unreadable"]["pct"] == 1
     assert "changes" not in report
+    # What a pack's `programs` must match, and no record on two lists (Step 20).
+    assert report["programs_by_list"]["us_ofac_sdn"] == ["US-FXR-EO1", "US-FXR-EO2"]
+    assert report["designations_on_several_lists"] == 0
 
 
 def test_the_report_counts_stakes_by_source_and_psc_statements(con, ontology):

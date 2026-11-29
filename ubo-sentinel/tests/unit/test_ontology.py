@@ -75,8 +75,12 @@ def test_edge_directions_and_endpoints(shipped):
     )
     assert edges["CONSOLIDATED_BY"].subject.labels == ["LegalEntity"]
     assert set(edges["OWNS"].subject.labels) == {"LegalEntity", "Person"}
-    for spec in edges.values():
-        assert spec.object.labels == ["LegalEntity"]
+    for rel_type, spec in edges.items():
+        if rel_type != "RELATED_TO":
+            assert spec.object.labels == ["LegalEntity"]
+    # A family or associate relation joins two persons, and has no direction (Step 20).
+    related = edges["RELATED_TO"]
+    assert related.subject.labels == related.object.labels == ["Person"]
 
 
 def test_designations_are_a_table_keyed_by_node(shipped):

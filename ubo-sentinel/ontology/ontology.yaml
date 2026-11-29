@@ -31,7 +31,8 @@ edge_types:
   RELATED_TO:
     subject: {role: person, labels: [Person]}
     object: {role: relative, labels: [Person]}
-    properties: [id, subject_id, object_id, rel_type, interest, basis, is_ultimate]
+    # The stake columns are those of every edge; a relation leaves them empty.
+    properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate]
 
 # Designations are rows in a table keyed by node id, not edges.
 designations:

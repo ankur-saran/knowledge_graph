@@ -292,9 +292,7 @@ def evidence_graph(view: DecisionView, scope: Scope = "paths", cap: int = DEFAUL
     for edge in memo.edges:
         if edge.upper_id not in drawn or edge.lower_id not in drawn:
             continue
-        label = (
-            edge.rel_type if edge.rel_type in _NO_STAKE else f"{edge.rel_type} {_pct(edge.pct)}"
-        )
+        label = edge.rel_type if edge.rel_type in _NO_STAKE else f"{edge.rel_type} {_pct(edge.pct)}"
         if edge.is_ultimate:
             label += " (ultimate)"
         from_document = edge.provenance.source == DOCUMENT_SOURCE

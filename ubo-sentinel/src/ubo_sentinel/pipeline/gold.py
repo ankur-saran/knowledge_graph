@@ -231,16 +231,16 @@ def load_build(con: duckdb.DuckDBPyConnection, snapshot_set_id: str) -> dict[str
     if row is None:
         return None
     silver_digest, digest, engine_version, counts = row
+    stored = json.loads(counts)
     return {
         "silver_digest": silver_digest,
         "gold_digest": digest,
         "engine_version": engine_version,
         # Stored as canonical JSON, so in key order; given back in table order.
-        "counts": {
-            table: rows
-            for table in GOLD_TABLES
-            if (rows := json.loads(counts).get(table)) is not None
-        },
+        "counts": {table: rows for table in GOLD_TABLES if (rows := stored.get(table)) is not None},
+        # The tables the build wrote: a build from before a table existed is not
+        # current, since its digest folds no such table (`graph_related`, Step 20).
+        "tables": sorted(stored),
     }
 
 
@@ -252,7 +252,11 @@ def is_built(con: duckdb.DuckDBPyConnection, snapshot_set_id: str) -> bool:
 
 
 def _is_current(built: dict[str, Any], silver_digest: str) -> bool:
-    return (built["silver_digest"], built["engine_version"]) == (silver_digest, __version__)
+    return (built["silver_digest"], built["engine_version"], built["tables"]) == (
+        silver_digest,
+        __version__,
+        sorted(GOLD_TABLES),
+    )
 
 
 def build_gold(con: duckdb.DuckDBPyConnection, snapshot_set: SnapshotSet) -> GoldSummary:

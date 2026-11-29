@@ -36,9 +36,7 @@ Basis = Literal[
     "associate",
 ]
 # The bases of a CONTROLS edge, which a pack's `control_blocks` may list.
-ControlBasis = Literal[
-    "directorship", "board_appointment", "significant_influence", "other"
-]
+ControlBasis = Literal["directorship", "board_appointment", "significant_influence", "other"]
 # The bases of a RELATED_TO edge.
 RelatedBasis = Literal["family", "associate"]
 # What a stake is a stake of (Step 16): shares, or votes.

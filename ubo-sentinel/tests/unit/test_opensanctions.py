@@ -223,8 +223,10 @@ def test_a_relation_is_kept_apart_from_the_graph_edges(con, built, ontology):
     snapshot_set = resolve_set(con, set_id)
     build_gold(con, snapshot_set)
     assert rows(
-        con, "SELECT count(*) FROM graph_edges WHERE snapshot_set_id = ? AND rel_type = ?",
-        set_id, "RELATED_TO",
+        con,
+        "SELECT count(*) FROM graph_edges WHERE snapshot_set_id = ? AND rel_type = ?",
+        set_id,
+        "RELATED_TO",
     ) == [(0,)]
     assert rows(
         con, "SELECT upper_id, lower_id FROM graph_related WHERE snapshot_set_id = ?", set_id

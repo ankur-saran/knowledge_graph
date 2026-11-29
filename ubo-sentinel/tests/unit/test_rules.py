@@ -831,3 +831,183 @@ def test_votes_are_a_second_test_never_added_to_shares():
     # A voting stake too small to meet OFAC's threshold is nothing to that pack.
     small = graph("T", [edge("A", "T", 10), edge("A", "T", 20, interest="voting")])
     assert RuleEngine(packs["ofac"]).evaluate(small, [designated("A")]).recommendation == "CLEAR"
+
+
+# --- Step 20: packs that define regimes ------------------------------------------------
+
+# A pack that tests the largest holding alone, as the UK pack does.
+LARGEST = {"aggregate_blocked_owners": False, "threshold_operator": ">"}
+REVIEW_SECTORAL = {"programs": [{"program": "*SECTORAL*", "treat": "review"}]}
+
+
+def derivation(result, node_id):
+    return next(why for why in result.derivations if why.node_id == node_id)
+
+
+def test_the_first_program_rule_that_matches_wins_and_any_other_program_blocks():
+    pack = RulePack.model_validate(
+        {
+            **PACK.model_dump(),
+            "programs": [
+                {"program": "EU-RUS-SECTORAL", "treat": "block"},
+                {"program": "*SECTORAL*", "treat": "review"},
+                {"program": "*TRAVEL*", "treat": "ignore"},
+            ],
+        }
+    )
+    assert pack.treatment("EU-RUS-SECTORAL") == "block"
+    assert pack.treatment("UK-SECTORAL-2") == "review"
+    assert pack.treatment("EU-TRAVEL-BAN") == "ignore"
+    # Case-sensitive, and a program no rule names blocks.
+    assert pack.treatment("eu-travel-ban") == "block"
+    assert pack.treatment("US-IRAN") == "block"
+
+
+def test_the_order_of_the_program_rules_is_part_of_the_pack():
+    rules = [{"program": "*A*", "treat": "review"}, {"program": "*B*", "treat": "ignore"}]
+    one = RulePack.model_validate({**PACK.model_dump(), "programs": rules})
+    other = RulePack.model_validate({**PACK.model_dump(), "programs": rules[::-1]})
+    assert one.treatment("AB") == "review" and other.treatment("AB") == "ignore"
+    assert one.rule_pack_hash != other.rule_pack_hash
+
+
+def test_a_reviewed_program_seeds_the_possibly_blocked_set_only():
+    subgraph = graph("T", [edge("A", "T", 100)])
+    result = evaluate(subgraph, [designated("A", program="FX-SECTORAL")], **REVIEW_SECTORAL)
+    assert (result.recommendation, result.reasons) == ("REVIEW", ["POSSIBLY_BLOCKED"])
+    assert result.possibly_blocked_set == ["A", "T"] and result.blocked_set == []
+    seed = derivation(result, "A")
+    assert (seed.block_set, seed.basis) == ("POSSIBLY_BLOCKED", "SEED")
+    # A direct designation is no review-band match, whatever its program.
+    assert gaps_of(result) == set()
+
+
+def test_a_reviewed_program_in_the_review_band_is_still_a_review_band_match():
+    subgraph = graph("T", [edge("A", "T", 100)])
+    match = designated("A", by="Y", confidence=0.88, program="FX-SECTORAL")
+    result = evaluate(subgraph, [match], **REVIEW_SECTORAL)
+    assert result.possibly_blocked_set == ["A", "T"]
+    assert gaps_of(result) == {("REVIEW_BAND_MATCH", "A", True)}
+
+
+def test_a_match_on_a_blocking_and_a_reviewed_program_blocks_and_cites_the_blocking_one():
+    reviewed = designated("A", program="FX-SECTORAL")
+    record = reviewed.sanction_records[0]
+    blocking = record.model_copy(update={"id": "blocking", "program": "P"})
+    match = reviewed.model_copy(update={"sanction_records": [record, blocking]})
+    result = evaluate(graph("T", [edge("A", "T", 100)]), [match], **REVIEW_SECTORAL)
+    assert result.blocked_set == ["A", "T"]
+    assert derivation(result, "A").sanction_ids == ["blocking"]
+
+
+def test_an_ignored_program_never_decides_even_when_every_gap_does():
+    subgraph = graph("T", [edge("A", "T", 100)])
+    match = designated("A", program="FX-TRAVEL-BAN")
+    ignore = {"programs": [{"program": "*TRAVEL*", "treat": "ignore"}], "gap_scope": "any"}
+    result = evaluate(subgraph, [match], **ignore)
+    assert result.recommendation == "CLEAR" and result.blocked_set == []
+    assert gaps_of(result) == {("PROGRAM_NOT_APPLIED", "A", False)}
+    (gap,) = result.data_gaps
+    assert gap.provenance == match.sanction_records[0].provenance
+    # A match too weak to count is not listed at all.
+    weak = designated("A", by="Y", confidence=0.5, program="FX-TRAVEL-BAN")
+    assert evaluate(subgraph, [weak], **ignore).data_gaps == []
+
+
+def test_control_the_pack_blocks_on_puts_the_controlled_entity_in_the_set():
+    board = {"control_blocks": ["board_appointment"]}
+    control = edge("A", "M", rel="CONTROLS", basis="board_appointment")
+    chain = graph("T", [control, edge("M", "T", 60)])
+    result = evaluate(chain, [designated("A")], **board)
+    assert (result.recommendation, result.reasons) == ("ESCALATE", ["DERIVED_50PCT"])
+    why = derivation(result, "M")
+    assert (why.block_set, why.basis, why.aggregate_pct) == ("BLOCKED", "CONTROL", None)
+    assert why.edge_ids == [control.id]
+    # Without the key it is a control link, as before Step 20.
+    before = evaluate(chain, [designated("A")])
+    assert (before.recommendation, before.reasons) == ("REVIEW", ["CONTROL_LINK"])
+    # Influence is another kind of control: a link, never a block.
+    influence = graph("T", [edge("A", "T", rel="CONTROLS", basis="significant_influence")])
+    held = evaluate(influence, [designated("A")], **board)
+    assert (held.recommendation, held.reasons) == ("REVIEW", ["CONTROL_LINK"])
+
+
+def test_control_from_a_possibly_blocked_party_makes_a_possibly_blocked_one():
+    subgraph = graph("T", [edge("A", "T", rel="CONTROLS", basis="board_appointment")])
+    match = designated("A", by="Y", confidence=0.88)
+    result = evaluate(subgraph, [match], control_blocks=["board_appointment"])
+    assert result.possibly_blocked_set == ["A", "T"]
+    assert derivation(result, "T").basis == "CONTROL"
+    # Applied, so not also a control link for review.
+    assert set(result.reasons) == {"DECISION_RELEVANT_GAP", "POSSIBLY_BLOCKED"}
+
+
+def test_a_designated_target_also_held_by_blocking_control_states_both():
+    subgraph = graph("T", [edge("B", "T", rel="CONTROLS", basis="board_appointment")])
+    result = evaluate(
+        subgraph, [designated("T"), designated("B")], control_blocks=["board_appointment"]
+    )
+    assert result.recommendation == "ESCALATE"
+    assert result.reasons == ["CONTROL_LINK", "DIRECT_DESIGNATION"]
+    (found,) = [f for f in result.findings if f.code == "CONTROL_LINK"]
+    assert found.subject_id == "B"
+
+
+def brothers(basis="family"):
+    return graph(
+        "T",
+        [edge("A", "T", 30), edge("B", "T", 30), edge("A", "B", rel="RELATED_TO", basis=basis)],
+    )
+
+
+def test_related_holders_are_reviewed_together_when_owners_are_not_added():
+    matches = [designated("A"), designated("B")]
+    result = evaluate(brothers(), matches, **LARGEST)
+    assert result.possibly_blocked_set == ["T"]
+    why = derivation(result, "T")
+    assert (why.basis, str(why.aggregate_pct)) == ("RELATED_AGGREGATE", "60.0000")
+    related = next(e for e in brothers().edges if e.rel_type == "RELATED_TO")
+    assert related.id in why.edge_ids and len(why.edge_ids) == 3
+    # A basis the pack ignores joins no one.
+    ignored = evaluate(
+        brothers(),
+        matches,
+        **LARGEST,
+        aggregate_related={"family": "ignore", "associate": "review"},
+    )
+    assert ignored.possibly_blocked_set == []
+    # A pack that adds every owner's stake blocks, and needs no relation for it.
+    added = evaluate(brothers(), matches)
+    assert derivation(added, "T").basis == "AGGREGATE" and "T" in added.blocked_set
+
+
+def test_related_holders_join_in_turn_and_must_together_meet_the_test():
+    chained = graph(
+        "T",
+        [
+            edge("A", "T", 20),
+            edge("B", "T", 20),
+            edge("C", "T", 20),
+            edge("A", "B", rel="RELATED_TO"),
+            edge("B", "C", rel="RELATED_TO", basis="associate"),
+        ],
+    )
+    matches = [designated("A"), designated("B"), designated("C")]
+    result = evaluate(chained, matches, **LARGEST)
+    assert str(derivation(result, "T").aggregate_pct) == "60.0000"
+    # Two of the three, 40 %, do not.
+    pair = graph("T", [edge("A", "T", 20), edge("B", "T", 20), edge("A", "B", rel="RELATED_TO")])
+    assert evaluate(pair, matches[:2], **LARGEST).possibly_blocked_set == []
+
+
+def test_a_relation_is_never_a_hop():
+    # The relative of the target's owner is designated, and holds nothing above it.
+    beside = graph("T", [edge("O", "T", 100), edge("A", "O", rel="RELATED_TO")])
+    assert "A" not in beside.depth_up
+    result = evaluate(beside, [designated("A")])
+    assert (result.recommendation, result.blocked_set, result.paths) == ("CLEAR", [], [])
+    # A relation between a designated owner and the target is no control link either.
+    near = graph("T", [edge("A", "T", 10), edge("A", "T", rel="RELATED_TO")])
+    result = evaluate(near, [designated("A")])
+    assert (result.recommendation, result.blocked_set) == ("CLEAR", ["A"])
+    assert result.edges_checked == 1

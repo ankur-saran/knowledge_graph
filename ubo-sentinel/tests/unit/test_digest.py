@@ -26,8 +26,9 @@ def test_every_silver_and_gold_row_is_written_as_canonical_json(con, graph_t0):
             assert texts == python_texts(con, table, key, graph_t0), table
             if not texts:
                 empty.append(table)
-    # The t0 fixtures load without a reject; every other table holds rows.
-    assert empty == ["silver_rejects"]
+    # The t0 fixtures load without a reject and state no family or associate
+    # relation (Step 20: the real-format samples do); every other table holds rows.
+    assert empty == ["silver_rejects", "graph_related"]
 
 
 @pytest.fixture
