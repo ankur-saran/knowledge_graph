@@ -20,7 +20,15 @@ from pydantic import (
 
 from ubo_sentinel.models.entity import EntityStatus, EntityType, LeiStatus, entity_id
 from ubo_sentinel.models.provenance import Confidence, NonEmptyStr
-from ubo_sentinel.models.relationship import Basis, Interest, Pct, PctBounds, PctLow, RelType
+from ubo_sentinel.models.relationship import (
+    OWNS_BASES,
+    Basis,
+    Interest,
+    Pct,
+    PctBounds,
+    PctLow,
+    RelType,
+)
 from ubo_sentinel.models.reporting_exception import RepexCategory
 
 ALIAS_SEPARATOR = "|"
@@ -30,7 +38,7 @@ IsoPartialDate = Annotated[str, Field(pattern=r"^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)
 Country = Annotated[str, Field(pattern=r"^[A-Z]{2}$")]
 
 _BASIS_BY_REL_TYPE: dict[str, set[str]] = {
-    "OWNS": {"shareholding"},
+    "OWNS": set(OWNS_BASES),
     "CONSOLIDATED_BY": {"accounting_consolidation"},
     "CONTROLS": {"directorship", "other"},
 }

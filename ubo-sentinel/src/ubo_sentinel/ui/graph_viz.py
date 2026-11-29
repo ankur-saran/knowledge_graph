@@ -35,6 +35,10 @@ STATE_STYLE: dict[str, tuple[str, str, str]] = {
     "outside": ("#FFFFFF", "box", "OUTSIDE THE GRAPH"),
     "other": ("#009E73", "dot", ""),
 }
+# A vessel or an aircraft (Step 21) is drawn in its own shape, whatever its state;
+# its state stays in its colour and the word in its label, and its kind is a word too.
+ASSET_SHAPE = "hexagon"
+ASSET_WORDS = {"Vessel": "VESSEL", "Aircraft": "AIRCRAFT"}
 EDGE_DASHES = {"OWNS": False, "CONSOLIDATED_BY": [10, 6], "CONTROLS": [2, 4], "RELATED_TO": [1, 6]}
 # Edges drawn without a stake in their label.
 _NO_STAKE = ("CONTROLS", "RELATED_TO")
@@ -62,6 +66,7 @@ class GraphNode:
     contested: bool = False
     truncated: bool = False
     gaps: tuple[str, ...] = ()
+    is_asset: bool = False
 
 
 @dataclass(frozen=True)
@@ -243,6 +248,7 @@ def evidence_graph(view: DecisionView, scope: Scope = "paths", cap: int = DEFAUL
         badges = [
             word
             for word, shown in (
+                (ASSET_WORDS.get(entity.entity_type, ""), True),
                 (STATE_STYLE[state][2], True),
                 ("CONTESTED MATCH", nid in contested),
                 ("⋯ DEPTH LIMIT", nid in truncated),
@@ -285,6 +291,7 @@ def evidence_graph(view: DecisionView, scope: Scope = "paths", cap: int = DEFAUL
                 contested=nid in contested,
                 truncated=nid in truncated,
                 gaps=tuple(sorted(gaps.get(nid, []))),
+                is_asset=entity.entity_type in ASSET_WORDS,
             )
         )
 
@@ -376,6 +383,7 @@ def _vis_data(spec: GraphSpec) -> dict[str, list[dict]]:
     nodes = []
     for node in spec.nodes:
         fill, shape, _ = STATE_STYLE[node.state]
+        shape = ASSET_SHAPE if node.is_asset else shape
         nodes.append(
             {
                 "id": node.id,
@@ -500,6 +508,7 @@ LEGEND = [
     ("■ purple", "designated only on a list this rule pack does not apply"),
     ("▭ white", "outside the screened graph: whose designation it is, or a linked record"),
     ("● green", "checked, nothing found"),
+    ("⬢ hexagon", "a vessel or an aircraft: its state in its colour and its label's word"),
     ("thick outline", "the target"),
     ("dashed outline", "a contested match the reviewer settles"),
     ("solid / long dash / dotted line", "OWNS / CONSOLIDATED_BY / CONTROLS"),

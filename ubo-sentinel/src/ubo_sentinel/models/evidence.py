@@ -28,6 +28,9 @@ GapCode = Literal[
     # A designation on one of the pack's lists whose program the pack ignores
     # (`programs`, Step 20). It seeds nothing and never decides.
     "PROGRAM_NOT_APPLIED",
+    # An ownership edge whose stake is held as a trustee (Step 21): counted as the
+    # trustee's, and the beneficiaries are unknown. It decides on a path.
+    "TRUST_HOLDING",
 ]
 
 # Why a recommendation was made. The last four come from the agent pipeline, not the rules.

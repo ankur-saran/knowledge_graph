@@ -7,7 +7,7 @@ from typing import Literal, Self, get_args
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ubo_sentinel.models.entity import EntityType
+from ubo_sentinel.models.entity import ASSET_TYPES, EntityType
 from ubo_sentinel.models.provenance import NonEmptyStr, Provenance
 from ubo_sentinel.models.relationship import RelType
 
@@ -73,6 +73,8 @@ def _require_all(section: str, mapping: dict, literal: object) -> None:
 
 class OntologyConfig(_Spec):
     node_labels: dict[EntityType, NodeSpec]
+    # Labels that are owned or controlled and never own or control (Step 21).
+    asset_labels: list[EntityType] = []
     edge_types: dict[RelType, EdgeSpec]
     designations: DesignationSpec
     provenance: ProvenanceSpec
@@ -83,6 +85,16 @@ class OntologyConfig(_Spec):
         _require_all("node_labels", self.node_labels, EntityType)
         _require_all("edge_types", self.edge_types, RelType)
         _require_all("roles", self.roles, Role)
+
+        if set(self.asset_labels) != ASSET_TYPES:
+            raise ValueError(f"asset_labels must be exactly: {', '.join(sorted(ASSET_TYPES))}")
+        for rel_type, spec in self.edge_types.items():
+            owners = set(spec.subject.labels) & set(self.asset_labels)
+            if owners:
+                raise ValueError(
+                    f"{rel_type} names an asset as its {spec.subject.role}:"
+                    f" {', '.join(sorted(owners))}"
+                )
 
         if set(self.provenance.fields) != set(Provenance.model_fields):
             raise ValueError(

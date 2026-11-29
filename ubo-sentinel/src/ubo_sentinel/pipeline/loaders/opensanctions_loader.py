@@ -10,6 +10,7 @@ identifications) are in no dataset.
 
 from ubo_sentinel.pipeline.loaders.real_base import Column, Format, Kind, RealDataset
 from ubo_sentinel.pipeline.mappers import (
+    OS_ASSET_SCHEMAS,
     OS_ENTITY_SCHEMAS,
     OS_LINK_SCHEMAS,
     OS_OTHER_LINK_SCHEMAS,
@@ -57,11 +58,17 @@ OS_ENTITIES = RealDataset(
             "birthDate",
             "nationality",
             "citizenship",
+            # A vessel's IMO number and flag, and a vessel's or an aircraft's stated
+            # owner and operator (Step 21). A snapshot ingested before holds none.
+            "imoNumber",
+            "flag",
+            "owner",
+            "operator",
         ),
         Column("target", kind=Kind.BOOL),
     ),
     key=("id",),
-    # Vessels, aircraft and securities are in Bronze; the mapper counts and leaves them.
+    # Securities are in Bronze; the mapper counts and leaves them.
     select=("schema", frozenset({*OS_ENTITY_SCHEMAS, *OS_OTHER_SCHEMAS})),
 )
 
@@ -117,7 +124,9 @@ OS_ADDRESSES = RealDataset(
     format=Format.NDJSON,
     columns=_record("address", "country"),
     key=("id",),
-    select=("schema", frozenset(OS_ENTITY_SCHEMAS)),
+    # The companies, organisations and people: a vessel's or an aircraft's address
+    # is not read (Step 21).
+    select=("schema", frozenset(OS_ENTITY_SCHEMAS) - set(OS_ASSET_SCHEMAS)),
 )
 
 OS_CONTEXT_DATASETS = (OS_ADDRESSES,)

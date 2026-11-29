@@ -23,6 +23,7 @@ from ubo_sentinel.graph.store import GraphNotBuilt, GraphStore
 from ubo_sentinel.graph.views import mask_candidates
 from ubo_sentinel.llm.client import LLMUnavailable, client_for
 from ubo_sentinel.llm.config import load_config
+from ubo_sentinel.models.entity import imo_number
 from ubo_sentinel.models.graph import EntityMatch
 from ubo_sentinel.models.ontology import OntologyConfig, load_ontology
 from ubo_sentinel.pipeline import bronze
@@ -120,6 +121,10 @@ def screen(
     ] = None,
     lei: Annotated[str | None, typer.Option("--lei")] = None,
     registration_number: Annotated[str | None, typer.Option("--registration-number")] = None,
+    imo: Annotated[
+        str | None,
+        typer.Option("--imo", help="A vessel's IMO number: its registration number under IMO."),
+    ] = None,
     jurisdiction: Annotated[
         str | None, typer.Option("--jurisdiction", help="Ranks candidates; never filters.")
     ] = None,
@@ -145,6 +150,16 @@ def screen(
     """Screen an entity: resolve it, walk its owners, apply the rule pack, write the memo."""
     require_role(role, "screen")
     utf8_stdout()
+    if imo is not None:
+        # Shorthand for the registration number the vessel's IMO number is (Step 21).
+        number = imo_number(imo)
+        if number is None or registration_number is not None:
+            typer.echo(
+                "--imo takes the seven digits of an IMO number, without --registration-number.",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        registration_number = number
     if not query and not (lei or registration_number or target_id):
         typer.echo("Give a name or an LEI to screen, or --target-id.", err=True)
         raise typer.Exit(code=2)

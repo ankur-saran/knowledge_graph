@@ -51,11 +51,15 @@ from ubo_sentinel.pipeline.sources import CONTEXT_DATASETS, SOURCE_RANK, SOURCE_
 # 6: stakes as ranges and an interest (equity or voting) on every edge (Step 16).
 # 7: names transliterated, scored by entity type and blocked under both forms;
 # birth dates and nationalities on entities (Step 19). 8: OpenSanctions `Family`
-# and `Associate` as RELATED_TO edges, their ends in id order (Step 20).
-TRANSFORM_VERSION = 8
+# and `Associate` as RELATED_TO edges, their ends in id order (Step 20). 9: vessels
+# and aircraft as entities, an edge whose upper end is one rejected, and stakes
+# held as trustee or as a firm member (Step 21).
+TRANSFORM_VERSION = 9
 
 REJECT_UNRESOLVED_REF = "UNRESOLVED_REF"
 REJECT_SELF_LOOP = "SELF_LOOP_AFTER_MERGE"
+# An asset (a vessel, an aircraft) named as an owner or a controller (Step 21).
+REJECT_ASSET_AS_OWNER = "ASSET_AS_OWNER"
 REJECT_ENDPOINT_LABEL = "ENDPOINT_LABEL"
 
 # The record that describes its entity joined it by nothing but itself.
@@ -575,6 +579,10 @@ def _write_relationships(
     # A RELATED_TO edge has no direction: its ends are put in id order, so two
     # records that name the pair either way round are one edge.
     swap = "(r.rel_type = 'RELATED_TO' AND o.entity_id < s.entity_id)"
+    # The upper end of an edge: the owner, the controller, or the parent (the object
+    # of a CONSOLIDATED_BY edge). An asset there is never an edge of the graph.
+    upper_type = "CASE WHEN r.rel_type = 'CONSOLIDATED_BY' THEN oe.entity_type ELSE se.entity_type END"
+    assets = ", ".join(repr(label) for label in sorted(ontology.asset_labels)) or "NULL"
     con.execute(
         f"""
         CREATE OR REPLACE TEMP TABLE stg_edges AS
@@ -584,6 +592,7 @@ def _write_relationships(
             CASE
                 WHEN s.entity_id IS NULL OR o.entity_id IS NULL THEN '{REJECT_UNRESOLVED_REF}'
                 WHEN s.entity_id = o.entity_id THEN '{REJECT_SELF_LOOP}'
+                WHEN {upper_type} IN ({assets}) THEN '{REJECT_ASSET_AS_OWNER}'
                 WHEN rs.label IS NULL OR ro.label IS NULL THEN '{REJECT_ENDPOINT_LABEL}'
             END AS reject,
             CASE
@@ -632,8 +641,10 @@ def _write_relationships(
             SELECT *, row_number() OVER (
                 PARTITION BY id
                 ORDER BY (pct_high IS NULL), as_of DESC, confidence DESC, source, source_record_id,
-                    -- One record may state an edge twice (a PSC's natures): the larger stake.
-                    pct_high DESC NULLS LAST, pct_low DESC NULLS LAST, pct_bounds
+                    -- One record may state an edge twice (a PSC's natures): the larger stake,
+                    -- and of two equal stakes the one held as trustee (its gap is shown).
+                    pct_high DESC NULLS LAST, pct_low DESC NULLS LAST, pct_bounds,
+                    (basis = 'as_trustee') DESC, basis
             ) AS rn FROM accepted
         ), supporting AS (
             SELECT id, {_SUPPORTING_RECORDS} AS supporting_records

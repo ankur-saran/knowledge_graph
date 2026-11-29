@@ -1,11 +1,25 @@
+import re
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from ubo_sentinel.models.provenance import NonEmptyStr, Provenance, sort_provenance
 
-# The ontology calls these node labels.
-EntityType = Literal["LegalEntity", "Person"]
+# The ontology calls these node labels. A vessel and an aircraft (Step 21) are
+# assets: owned or controlled, never an owner or a controller.
+EntityType = Literal["LegalEntity", "Person", "Vessel", "Aircraft"]
+ASSET_TYPES: frozenset[str] = frozenset({"Vessel", "Aircraft"})
+# The registration authority under which a vessel's IMO number is its registration
+# number; an aircraft's registration mark is one under `AIRCRAFT_<country>`.
+IMO_AUTHORITY = "IMO"
+AIRCRAFT_AUTHORITY_PREFIX = "AIRCRAFT_"
+_IMO = re.compile(r"^\s*(IMO)?\s*([0-9]{7})\s*$", re.IGNORECASE)
+
+
+def imo_number(text: str) -> str | None:
+    """The seven digits of an IMO number as written (`IMO 9123456`, `9123456`), or None."""
+    found = _IMO.match(text)
+    return found[2] if found else None
 # The legal status of the entity: does it exist?
 EntityStatus = Literal["ACTIVE", "INACTIVE", "UNKNOWN"]
 # The status of its LEI record (GLEIF's registration status): is what the

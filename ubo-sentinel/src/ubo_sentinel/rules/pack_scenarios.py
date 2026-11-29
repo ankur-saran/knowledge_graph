@@ -56,7 +56,7 @@ _BASIS = {
     "CONTROLS": "directorship",
 }
 _BASES: dict[str, set[str]] = {
-    "OWNS": {"shareholding"},
+    "OWNS": {"shareholding", "as_trustee", "as_firm_member"},
     "CONSOLIDATED_BY": {"accounting_consolidation"},
     "CONTROLS": {"directorship", "board_appointment", "significant_influence", "other"},
     "RELATED_TO": {"family", "associate"},

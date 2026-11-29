@@ -25,8 +25,13 @@ RELATED = "RELATED_TO"
 # control (Step 17): the right to appoint the board, and significant influence.
 # `family` and `associate` are the bases of a RELATED_TO edge (OpenSanctions
 # `Family` and `Associate`, Step 20).
+# `as_trustee` and `as_firm_member` (Step 21) are stakes a holder states as a
+# trustee or as a member of a firm (the PSC `-as-trust` and `-as-firm` natures):
+# counted as the holder's own; one held as trustee is a `TRUST_HOLDING` gap.
 Basis = Literal[
     "shareholding",
+    "as_trustee",
+    "as_firm_member",
     "accounting_consolidation",
     "directorship",
     "board_appointment",
@@ -39,6 +44,9 @@ Basis = Literal[
 ControlBasis = Literal["directorship", "board_appointment", "significant_influence", "other"]
 # The bases of a RELATED_TO edge.
 RelatedBasis = Literal["family", "associate"]
+# The bases of an OWNS edge.
+OWNS_BASES: frozenset[str] = frozenset({"shareholding", "as_trustee", "as_firm_member"})
+TRUSTEE_BASIS = "as_trustee"
 # What a stake is a stake of (Step 16): shares, or votes.
 Interest = Literal["equity", "voting"]
 # Which ends of a stated range belong to it: "(]" is "more than low, at most high".

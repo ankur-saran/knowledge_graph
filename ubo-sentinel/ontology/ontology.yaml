@@ -11,12 +11,27 @@ node_labels:
     properties: [id, lei, registration_authority_id, registration_number, legal_name,
                  aliases, jurisdiction, status, lei_status, entity_type, birth_dates,
                  nationalities, repex_reason]
+  # A vessel's IMO number is its registration number under the authority IMO; an
+  # aircraft's registration mark one under AIRCRAFT_<country> (Step 21).
+  Vessel:
+    properties: [id, lei, registration_authority_id, registration_number, legal_name,
+                 aliases, jurisdiction, status, lei_status, entity_type, birth_dates,
+                 nationalities, repex_reason]
+  Aircraft:
+    properties: [id, lei, registration_authority_id, registration_number, legal_name,
+                 aliases, jurisdiction, status, lei_status, entity_type, birth_dates,
+                 nationalities, repex_reason]
+
+# Labels that may be owned or controlled and never own or control: no edge type
+# may name one as its subject, and Silver rejects an edge whose upper end is one
+# (ASSET_AS_OWNER).
+asset_labels: [Vessel, Aircraft]
 
 # Every edge runs subject -> object.
 edge_types:
   OWNS:
     subject: {role: owner, labels: [LegalEntity, Person]}
-    object: {role: asset, labels: [LegalEntity]}
+    object: {role: asset, labels: [LegalEntity, Vessel, Aircraft]}
     properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate]
   CONSOLIDATED_BY:
     subject: {role: child, labels: [LegalEntity]}
@@ -24,7 +39,7 @@ edge_types:
     properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate]
   CONTROLS:
     subject: {role: controller, labels: [LegalEntity, Person]}
-    object: {role: controlled, labels: [LegalEntity]}
+    object: {role: controlled, labels: [LegalEntity, Vessel, Aircraft]}
     properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate]
   # Family or associate (OpenSanctions). No direction: the ends are in id order.
   # Never ownership, never a hop; a screen reads it only between two of its nodes.

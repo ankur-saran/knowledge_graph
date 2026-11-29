@@ -10,7 +10,7 @@ from typing import get_args
 
 import duckdb
 
-from ubo_sentinel.models.entity import LeiStatus
+from ubo_sentinel.models.entity import AIRCRAFT_AUTHORITY_PREFIX, IMO_AUTHORITY, LeiStatus
 from ubo_sentinel.models.fixture_rows import ALIAS_SEPARATOR
 from ubo_sentinel.pipeline.bronze import BRONZE_TABLES
 
@@ -343,16 +343,25 @@ def _os_ref(prop: str) -> str:
     return f"'opensanctions:' || {_first(prop)}"
 
 
-# FtM schema -> the node label of the graph. Other things a list names (a vessel,
-# an aircraft, a security) are not owners or owned in this graph.
+# FtM schema -> the node label of the graph. A vessel and an aircraft are assets
+# (Step 21): owned or controlled, never owners. A security is not in this graph.
 OS_ENTITY_SCHEMAS = {
     "Company": "LegalEntity",
     "Organization": "LegalEntity",
     "LegalEntity": "LegalEntity",
     "PublicBody": "LegalEntity",
     "Person": "Person",
+    "Vessel": "Vessel",
+    "Airplane": "Aircraft",
 }
-OS_OTHER_SCHEMAS = ("Vessel", "Airplane", "Security")
+OS_ASSET_SCHEMAS = ("Vessel", "Airplane")
+OS_OTHER_SCHEMAS = ("Security",)
+# A vehicle's stated owner and operator (FtM `Vehicle`, read 2026-11-29; `owner` is
+# deprecated there for `Ownership` links, and still published): property ->
+# (rel_type, basis). The owner's stake is not stated: presumed, a NULL_PCT_EDGE gap.
+OS_VEHICLE_LINKS = {"owner": ("OWNS", "shareholding"), "operator": ("CONTROLS", "other")}
+# An IMO number as published (`IMO9123456`, `9123456`): its seven digits.
+IMO_PATTERN = r"^\s*(IMO)?\s*([0-9]{7})\s*$"
 # Link schemas: those that map, and the others, which are counted.
 OS_LINK_SCHEMAS = {
     # schema -> (rel_type, basis, subject property, object property)
@@ -420,16 +429,32 @@ def os_percentage(text: str) -> tuple[str, str, str, str]:
 def _os_entities() -> Mapper:
     schema = _os("schema")
     jurisdiction = (
-        # A record's own jurisdiction; else its country, when it gives only one.
-        f"coalesce({_first('jurisdiction')}, CASE WHEN len({_values('country')}) = 1"
-        f" THEN {_first('country')} END)"
+        # A vessel's flag; a record's own jurisdiction; else its country, when it
+        # gives only one.
+        f"coalesce({_first('flag')}, {_first('jurisdiction')},"
+        f" CASE WHEN len({_values('country')}) = 1 THEN {_first('country')} END)"
+    )
+    # A vessel's IMO number is a registration number under the authority IMO; an
+    # aircraft's registration mark one under its country's (Step 21). Either joins
+    # another record of the asset on the pair, under the merge guard.
+    imo = f"nullif(regexp_extract(upper({_first('imoNumber')}), '{IMO_PATTERN}', 2), '')"
+    mark = f"nullif(upper(replace(trim({_first('registrationNumber')}), ' ', '')), '')"
+    country = f"ubo_jurisdiction({jurisdiction})"
+    authority = (
+        f"CASE WHEN {schema} = 'Vessel' AND {imo} IS NOT NULL THEN '{IMO_AUTHORITY}'"
+        f" WHEN {schema} = 'Airplane' AND {mark} IS NOT NULL AND {country} IS NOT NULL"
+        f" THEN '{AIRCRAFT_AUTHORITY_PREFIX}' || {country} END"
+    )
+    number = (
+        f"CASE WHEN {schema} = 'Vessel' THEN {imo}"
+        f" WHEN {schema} = 'Airplane' AND {country} IS NOT NULL THEN {mark} END"
     )
     return Mapper(
         "stg_entities",
         (
             f"upper(trim({_first('leiCode')}))",
-            "NULL",
-            "NULL",
+            authority,
+            number,
             f"coalesce({_os('caption')}, {_first('name')})",
             # A weak alias (a short or partial name) is too loose to link on; it stays in Bronze.
             f"list_concat({_values('name')}, {_values('alias')}, {_values('previousName')})",
@@ -448,6 +473,29 @@ def _os_entities() -> Mapper:
             _nationalities(f"list_concat({_values('nationality')}, {_values('citizenship')})"),
         ),
         filters=((FILTER_UNSUPPORTED_SCHEMA, f"NOT {_in(schema, tuple(OS_ENTITY_SCHEMAS))}"),),
+    )
+
+
+def _os_vehicle_links(prop: str) -> Mapper:
+    """The edges a vessel's or an aircraft's `owner` or `operator` states, one per value."""
+    rel_type, basis = OS_VEHICLE_LINKS[prop]
+    return Mapper(
+        "stg_relationships",
+        (
+            "'opensanctions:' || item",
+            f"'opensanctions:' || {_os('id')}",
+            repr(rel_type),
+            "NULL",
+            repr(basis),
+            "false",
+            "NULL",
+            "NULL",
+            "NULL",
+            "NULL",
+            "'equity'",
+        ),
+        skip=f"NOT {_in(_os('schema'), OS_ASSET_SCHEMAS)}",
+        unnest=_values(prop),
     )
 
 
@@ -638,10 +686,14 @@ class NatureEdge:
     low: str | None = None
     high: str | None = None
     bounds: str | None = None
-    # Held as a trustee or a firm member: mapped as the plain form until Step 21.
+    # Held as a trustee or a firm member, or through control over one (an overseas
+    # entity's). A stake so held has the basis `as_trustee` or `as_firm_member`
+    # (Step 21); a control right so held keeps its kind, and is noted.
     trust_or_firm: bool = False
 
 
+# A form of holding -> the basis of a stake held so.
+CH_FORM_BASES = {"trust": "as_trustee", "firm": "as_firm_member"}
 _FORMS = re.compile(r"-as-(control-over-)?(trust|firm)")
 _SCOPES = re.compile(r"-(limited-liability-partnership|registered-overseas-entity)$")
 _STAKE = re.compile(
@@ -653,14 +705,16 @@ _STAKE = re.compile(
 def ch_nature(code: str) -> NatureEdge | None:
     """The edge a nature of control states; None for one the graph does not hold
     (a nominee registered owner of an overseas entity's land)."""
+    form = _FORMS.search(code)
     plain = _FORMS.sub("", code)
-    trust_or_firm = plain != code
+    trust_or_firm = form is not None
     base = _SCOPES.sub("", plain)
     found = _STAKE.fullmatch(base)
     if found:
         low, high, bounds = CH_BANDS[found[2]]
         interest = "voting" if found[1] == "voting-rights" else "equity"
-        return NatureEdge("OWNS", "shareholding", interest, low, high, bounds, trust_or_firm)
+        basis = CH_FORM_BASES[form[2]] if form else "shareholding"
+        return NatureEdge("OWNS", basis, interest, low, high, bounds, trust_or_firm)
     if re.fullmatch(r"right-to-appoint-and-remove-(directors|members|person)", base):
         return NatureEdge("CONTROLS", "board_appointment", trust_or_firm=trust_or_firm)
     if base == "significant-influence-or-control":
@@ -783,11 +837,13 @@ def _ch_psc_relationships() -> Mapper:
         unnest=(
             "coalesce(CAST(_raw->'$.data.natures_of_control' AS VARCHAR[]), CAST([] AS VARCHAR[]))"
         ),
+        # A stake held as trustee or as a firm member has its own basis (Step 21);
+        # a control right so held is mapped as its plain form and counted.
         notes=(
             (
-                "TRUST_OR_FIRM",
-                "item LIKE '%-as-trust%' OR item LIKE '%-as-firm%'"
-                " OR item LIKE '%-as-control-over-%'",
+                "TRUST_OR_FIRM_CONTROL",
+                f"({_nature_case('rel_type')}) = 'CONTROLS' AND (item LIKE '%-as-trust%'"
+                " OR item LIKE '%-as-firm%' OR item LIKE '%-as-control-over-%')",
             ),
         ),
     )
@@ -854,6 +910,7 @@ def _ch_psc_statements() -> Mapper:
 MAPPERS |= {"ch_companies": _ch_companies(), "ch_psc": _ch_psc_relationships()}
 # Further mappers of one dataset, run after `MAPPERS[dataset]`.
 MORE_MAPPERS: dict[str, tuple[Mapper, ...]] = {
+    "os_entities": tuple(_os_vehicle_links(prop) for prop in OS_VEHICLE_LINKS),
     "ch_psc": (_ch_psc_entities(), _ch_psc_statements()),
 }
 

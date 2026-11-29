@@ -679,6 +679,8 @@ def glossary(memo: Memo) -> dict[str, str]:
         "CONFLICTING_PCT": "Two sources state different stakes for one ownership link.",
         "PCT_RANGE": "An ownership link states its stake as a range, not one figure.",
         "PROGRAM_NOT_APPLIED": "A designation of a program the rule pack does not apply.",
+        "TRUST_HOLDING": "A stake is held as a trustee: counted as the trustee's, and the"
+        " beneficiaries are not known.",
     }
 
 

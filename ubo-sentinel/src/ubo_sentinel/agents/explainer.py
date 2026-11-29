@@ -52,6 +52,8 @@ GAP_ACTIONS: dict[GapCode, ActionCode] = {
     "POSSIBLE_DUPLICATE": "SCREEN_LINKED_RECORD",
     "CONFLICTING_PCT": "RECONCILE_STAKES",
     "PCT_RANGE": "OBTAIN_SHAREHOLDING",
+    # Whom the trustee holds the shares for (Step 21).
+    "TRUST_HOLDING": "OBTAIN_SHAREHOLDING",
     # Never decides, so never asked for; here so that every gap has an action.
     "PROGRAM_NOT_APPLIED": "COMPARE_MATCH_RECORDS",
 }

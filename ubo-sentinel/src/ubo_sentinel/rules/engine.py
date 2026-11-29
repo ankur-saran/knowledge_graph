@@ -39,7 +39,12 @@ from ubo_sentinel.models.evidence import (
 )
 from ubo_sentinel.models.graph import SanctionMatch, SubGraph, upper_lower
 from ubo_sentinel.models.provenance import Provenance
-from ubo_sentinel.models.relationship import GRAPH_RELATIONS, RELATED, Relationship
+from ubo_sentinel.models.relationship import (
+    GRAPH_RELATIONS,
+    RELATED,
+    TRUSTEE_BASIS,
+    Relationship,
+)
 from ubo_sentinel.models.rule_result import (
     BlockSet,
     DerivationBasis,
@@ -813,6 +818,10 @@ class _Evaluation:
             gaps[gap.sort_key()] = gap
 
         for edge in self.edges:
+            # A stake held as trustee (Step 21) is counted as the trustee's, the
+            # cautious side; whom it is held for is not known.
+            if edge.rel_type == "OWNS" and edge.basis == TRUSTEE_BASIS:
+                add("TRUST_HOLDING", edge.id, edge.provenance, every or edge.id in on_path_edges)
             # A control link, or a stake of a measure the pack does not test, has no
             # percentage the pack reads, so its absence is not a gap.
             if edge.rel_type not in OWNERSHIP_RELATIONS or edge.interest not in measures:
