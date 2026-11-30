@@ -304,13 +304,16 @@ def test_every_enum_value_appears_in_the_fixtures(entities, relationships, repex
     assert {("ACTIVE", "LAPSED"), ("INACTIVE", "RETIRED"), ("ACTIVE", "ISSUED")} <= {
         (row.status, row.lei_status) for row in entities
     }
-    assert {row.entity_type for row in entities} == set(get_args(EntityType))
+    # A vessel is in t0 (SCEN-32); an aircraft is mapped as a vessel is, and the
+    # real-format samples and test_opensanctions.py cover it (Step 21).
+    assert {row.entity_type for row in entities} == set(get_args(EntityType)) - {"Aircraft"}
     # A family or associate relation (Step 20) is in no fixture file, which keep their
     # bytes: the real-format samples, the pack scenarios and test_rules.py cover it.
     assert {row.rel_type for row in relationships} == set(get_args(RelType)) - {"RELATED_TO"}
     # The control bases Companies House states (Step 17) are in no fixture file, which
     # keep their bytes: tests/unit/test_companies_house.py covers them.
-    companies_house = {"board_appointment", "significant_influence"}
+    # A stake held as a firm member (Step 21) likewise; one held as trustee is in t0 (SCEN-33).
+    companies_house = {"board_appointment", "significant_influence", "as_firm_member"}
     unstated = companies_house | {"family", "associate"}
     assert {row.basis for row in relationships} == set(get_args(Basis)) - unstated
     assert {row.is_ultimate for row in relationships} == {True, False}

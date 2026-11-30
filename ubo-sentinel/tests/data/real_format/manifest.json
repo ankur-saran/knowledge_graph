@@ -39,9 +39,9 @@
       "source": "opensanctions",
       "url": "https://data.opensanctions.org/artifacts/sanctions/20261001060000-fxr/entities.ftm.json",
       "published_at": "2026-10-01T06:00:00",
-      "size": 14303,
-      "sha256": "d812cfa553a52f614e3e3ddfcad50e9177def5d6d60d4f54a9e822db4b0d3b5a",
-      "publisher_checksum": "sha1:ec161c80ac7d84d57ac8eb625cce6459a2f825eb",
+      "size": 15730,
+      "sha256": "de288d6d6e62398a89ab8aae049a14205e5fd5cfc01c727b0e5ac44f84380a5b",
+      "publisher_checksum": "sha1:987309439786b2660a647fabb199bbe8bcf41120",
       "archive_sha256": null,
       "licence": "CC-BY-NC-4.0"
     },

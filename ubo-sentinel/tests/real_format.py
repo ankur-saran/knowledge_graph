@@ -733,8 +733,9 @@ OS_ENTITIES = [
     _sanction("os-fx-port-eu", "NK-fxPortAuthority", _EU, "EU-FXR-REG1", startDate=["2023-07-21"]),
     # A target with no designation record.
     _company("NK-fxQuillmarsh", "Quillmarsh Capital Partners", [_SDN], country=["pa"]),
-    # Not entities the graph holds: a vessel and its designation, an address,
-    # an identification and a link of a schema no mapping reads.
+    # A designated vessel (Step 21): its IMO number, its flag, the owner and the
+    # operator it states, and a holding of it; and an aircraft. An asset owns
+    # nothing: a record naming the vessel as an owner is rejected.
     _ftm(
         "NK-fxVessel",
         "Vessel",
@@ -743,12 +744,38 @@ OS_ENTITIES = [
             "name": ["NORTHGATE STAR"],
             "imoNumber": ["IMO9000001"],
             "flag": ["pa"],
+            "owner": ["NK-fxNorthgate"],
+            "operator": ["NK-fxSarvanta"],
             "topics": ["sanction"],
         },
         [_SDN],
         target=True,
     ),
     _sanction("os-fx-vessel-sdn", "NK-fxVessel", _SDN, "US-FXR-EO2", startDate=["2025-01-15"]),
+    _ownership("NK-fxOwn7", "NK-fxOrvasko", "NK-fxVessel", _SDN, percentage="100"),
+    _ownership("NK-fxOwn8", "NK-fxVessel", "NK-fxKestovar", _UK, percentage="10"),
+    _ftm(
+        "NK-fxAircraft",
+        "Airplane",
+        "A6-FXR",
+        {
+            "name": ["A6-FXR"],
+            "registrationNumber": ["A6-FXR"],
+            "country": ["ae"],
+            "serialNumber": ["FX-0001"],
+            "owner": ["NK-fxSarvanta"],
+        },
+        [_SDN],
+    ),
+    # Not entities the graph holds: a security, an address, an identification and
+    # a link of a schema no mapping reads.
+    _ftm(
+        "NK-fxSecurity",
+        "Security",
+        "Sarvanta Metals 2029 Notes",
+        {"name": ["Sarvanta Metals 2029 Notes"], "isin": ["XS0000000001"]},
+        [_SDN],
+    ),
     _ftm(
         "addr-fx-1",
         "Address",

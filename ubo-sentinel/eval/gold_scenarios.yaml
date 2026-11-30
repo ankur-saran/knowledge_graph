@@ -651,3 +651,51 @@
     conflicts is capped at a review-band match (Step 19), never proof and never dropped. The owner
     is possibly blocked, and through its majority so is the target. Without the birth years the
     agreeing jurisdiction would block the owner and escalate.
+
+- id: SCEN-32
+  query: Marravel Dawn
+  target_id: fx_registry:s32-vessel
+  expected_recommendation: ESCALATE
+  expected_reasons:
+  - DERIVED_50PCT
+  expected_blocked:
+  - fx_list:s32-listed
+  - lei:FXS32OWNER0000000000
+  - fx_registry:s32-vessel
+  expected_paths:
+  - nodes:
+    - fx_list:s32-listed
+    - lei:FXS32OWNER0000000000
+    - fx_registry:s32-vessel
+    via:
+    - OWNS
+    - OWNS
+  rationale: A vessel (IMO 9000032) is 60 % owned by a company that a designated party owns in full.
+    A vessel is an asset (Step 21), owned like a company and never an owner. The 50 % rule blocks
+    the company (100 %) and then the vessel (60 %), so it is derived-blocked at both levels.
+
+- id: SCEN-33
+  query: Pellbrook Orchard Holdings Ltd
+  target_id: lei:FXS33TARGET000000000
+  expected_recommendation: ESCALATE
+  expected_reasons:
+  - DERIVED_50PCT
+  expected_blocked:
+  - fx_list:s33-trustee
+  - lei:FXS33TARGET000000000
+  expected_paths:
+  - nodes:
+    - fx_list:s33-trustee
+    - lei:FXS33TARGET000000000
+    via:
+    - OWNS
+  expected_gaps:
+  - code: TRUST_HOLDING
+    decision_relevant: true
+    edge:
+      subject_id: fx_list:s33-trustee
+      object_id: lei:FXS33TARGET000000000
+      rel_type: OWNS
+  rationale: A designated person holds 60 % of the target as a trustee. A stake held as trustee is
+    counted as the trustee's own, the cautious side (Step 21), so the 50 % rule blocks the target;
+    whom the trustee holds it for is not known, a decision-relevant TRUST_HOLDING gap on the path.

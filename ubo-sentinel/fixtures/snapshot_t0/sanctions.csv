@@ -30,3 +30,5 @@ fx_list,s28-des,2026-09-15,1.0,fx_list:s28-director,FX-PROGRAM-BRAVO,2024-09-03,
 fx_list,s29-des,2026-09-15,1.0,fx_list:s29-listed,FX-PROGRAM-BRAVO,2024-06-05,FX-OFAC-SDN,true
 fx_list,s30-des,2026-09-15,1.0,fx_list:s30-listed,FX-PROGRAM-EU-1,2023-02-25,FX-EU-LIST,true
 fx_list,s31-des,2026-09-15,1.0,fx_list:s31-listed,FX-PROGRAM-BRAVO,2024-06-05,FX-OFAC-SDN,true
+fx_list,s32-des,2026-09-15,1.0,fx_list:s32-listed,FX-PROGRAM-ALPHA,2024-10-08,FX-OFAC-SDN,true
+fx_list,s33-des,2026-09-15,1.0,fx_list:s33-trustee,FX-PROGRAM-BRAVO,2025-02-17,FX-OFAC-SDN,true
