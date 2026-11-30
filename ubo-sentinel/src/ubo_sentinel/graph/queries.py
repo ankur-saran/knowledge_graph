@@ -58,6 +58,7 @@ __all__ = [
     "get_entities_sharing_address",
     "get_entity_by_id",
     "get_entity_history",
+    "get_missing_source_records",
     "get_ownership_subgraph",
     "get_reporting_exceptions",
     "get_sanctioned_nodes",
@@ -272,6 +273,47 @@ def get_source_record(store: GraphStore, provenance: Provenance) -> dict[str, An
         [provenance.snapshot_id, provenance.source, provenance.source_record_id],
     ).fetchone()
     return json.loads(row[0]) if row else None
+
+
+@query
+def get_missing_source_records(
+    store: GraphStore, provenances: list[Provenance]
+) -> list[Provenance]:
+    """The citations among `provenances` that name no source record, in order.
+
+    `get_source_record` for many citations at once (Step 23): one join for each
+    Bronze table, where a memo of a large group cites ten thousand records.
+    """
+    wanted = sorted({p.sort_key(): p for p in provenances}.values(), key=Provenance.sort_key)
+    if not wanted:
+        return []
+    tables = dict(
+        store.con.execute(
+            "SELECT snapshot_id, table_name FROM bronze_snapshots"
+            " WHERE list_contains(?, snapshot_id)",
+            [sorted({p.snapshot_id for p in wanted})],
+        ).fetchall()
+    )
+    by_table: dict[str, list[Provenance]] = defaultdict(list)
+    for item in wanted:
+        table = tables.get(item.snapshot_id)
+        if table in BRONZE_TABLES:
+            by_table[table].append(item)
+    found: set[tuple[str, str, str]] = set()
+    for table, items in sorted(by_table.items()):
+        found.update(
+            store.con.execute(
+                f"SELECT DISTINCT b._snapshot_id, b._source, b._source_record_id FROM {table} b"
+                " JOIN (SELECT unnest(?) AS s, unnest(?) AS src, unnest(?) AS rid) w"
+                " ON b._snapshot_id = w.s AND b._source = w.src AND b._source_record_id = w.rid",
+                [
+                    [p.snapshot_id for p in items],
+                    [p.source for p in items],
+                    [p.source_record_id for p in items],
+                ],
+            ).fetchall()
+        )
+    return [p for p in wanted if (p.snapshot_id, p.source, p.source_record_id) not in found]
 
 
 @query

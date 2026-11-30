@@ -112,7 +112,10 @@ class RuleResult(_Model):
     reasons: list[ReasonCode] = []
     blocked_set: list[str] = []
     possibly_blocked_set: list[str] = []
+    # Up to the pack's `max_evidence_paths` shortest paths from each designation, and
+    # how many paths there are from them, counted without enumerating them (Step 23).
     paths: list[EvidencePath] = []
+    paths_total: int = Field(default=0, ge=0)
     effective_exposure: EffectiveExposure = EffectiveExposure()
     data_gaps: list[DataGap] = []
     # What blocked owners hold of the target directly: the figure the legal test reads.

@@ -13,7 +13,17 @@ The outcomes are checked too, so the bounds are not met by doing less.
 import time
 
 import pytest
-from scale_world import LEAF, company, lei, name, write_world
+from scale_world import (
+    DENSE_EDGES,
+    DENSE_ENTITIES,
+    DENSE_PATHS,
+    DENSE_TARGET,
+    LEAF,
+    company,
+    lei,
+    name,
+    write_world,
+)
 
 from ubo_sentinel.agents.base import ScreenRequest
 from ubo_sentinel.agents.bench import percentile
@@ -39,6 +49,8 @@ SILVER_BOUND = 60.0
 GOLD_BOUND = 80.0
 SCREEN_P95_BOUND = 2.0
 SEARCH_P95_BOUND = 0.5
+# Step 23: the dense group's target, above which there are more than 50 000 paths.
+DENSE_SCREEN_BOUND = 5.0
 
 # (group, company) -> (recommendation, reasons, gaps it must have).
 SCREENS = {
@@ -96,10 +108,10 @@ def test_every_record_arrives(world):
     rows = {d.dataset: (d.row_count, d.reject_count) for d in ingested.datasets}
     assert rows["gleif_l1"] == (GROUPS * 1_000, 0)
     assert rows["gleif_rr"] == (GROUPS * 999, 0)
-    assert rows["os_entities"][0] == LIST_NAMES + 100
+    assert rows["os_entities"][0] == LIST_NAMES + 100 + DENSE_ENTITIES
     # Twenty list records joined their registry company by LEI; none merged by name.
-    assert silver["entities"] == GROUPS * 1_000 + LIST_NAMES + 100 - 60
-    assert silver["relationships"] == GROUPS * 999 + 20
+    assert silver["entities"] == GROUPS * 1_000 + LIST_NAMES + 100 - 60 + DENSE_ENTITIES
+    assert silver["relationships"] == GROUPS * 999 + 20 + DENSE_EDGES
     assert silver["rejects"] == {}
     assert gold["graph_nodes"] == silver["entities"]
 
@@ -141,6 +153,32 @@ def test_screens_are_right_and_within_their_bound(scale_db, ontology, tmp_path):
         con.close()
     assert wrong == []
     assert percentile(seconds, 0.95) < SCREEN_P95_BOUND, seconds
+
+
+def test_a_dense_group_is_screened_without_enumerating_its_paths(scale_db, ontology, tmp_path):
+    """Step 23: 2 002 entities and 62 500 paths from one designation. Exposure is summed
+    and the paths counted by dynamic programming; the memo shows the 20 shortest."""
+    supervisor = Supervisor(ontology, AuditLog(tmp_path / "log"))
+    con = connect(read_only=True)
+    try:
+        started = time.perf_counter()
+        outcome = supervisor.run(
+            ScreenRequest(target_id=f"opensanctions:{DENSE_TARGET}", snapshot="latest"), con
+        )
+        seconds = time.perf_counter() - started
+    finally:
+        con.close()
+    assert isinstance(outcome, Recommended)
+    decision = outcome.decision
+    assert "EVIDENCE_LIMIT_EXCEEDED" not in decision.reasons
+    assert (decision.recommendation, decision.reasons) == ("REVIEW", ["EFFECTIVE_EXPOSURE"])
+    assert len(decision.blocked_set) == 501
+    assert str(decision.effective_exposure.sum_pct) == "45.0000"
+    memo = decision.memo_json
+    assert memo["paths_total"] == DENSE_PATHS > 50_000
+    assert len(decision.paths) == 20
+    assert memo["coverage"]["nodes_checked"] == DENSE_ENTITIES
+    assert seconds < DENSE_SCREEN_BOUND, seconds
 
 
 def test_searches_find_their_company_within_their_bound(scale_db):

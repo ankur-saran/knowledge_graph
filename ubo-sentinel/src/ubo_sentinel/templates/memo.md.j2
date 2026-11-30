@@ -72,6 +72,8 @@ Rule pack: `{{ memo.rule_pack.id }}` (`{{ memo.rule_pack.hash[:16] }}`), blockin
 
 ## Evidence paths
 
+{{ memo.paths | length }} of {{ "{:,}".format(memo.paths_total) }} paths shown: the shortest from each designation.
+
 {% for path in memo.paths %}
 {% if path.edge_ids %}
 {% for edge_id in path.edge_ids %}

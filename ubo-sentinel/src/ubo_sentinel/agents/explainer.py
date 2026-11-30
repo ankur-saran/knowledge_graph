@@ -314,6 +314,7 @@ def _build_memo(
         effective_exposure=rule_result.effective_exposure,
         claims=claims,
         paths=rule_result.paths,
+        paths_total=rule_result.paths_total,
         what_if=what_if,
         next_actions=_next_actions(pack, evidence, subgraph, rule_result, memo_matches),
         **common,

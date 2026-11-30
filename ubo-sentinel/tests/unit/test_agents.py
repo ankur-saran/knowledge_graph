@@ -24,7 +24,7 @@ from ubo_sentinel.agents.traversal import TraversalAgent
 from ubo_sentinel.audit.log import AuditLog
 from ubo_sentinel.models import CandidateLink, EntityMatch, canonical_json
 from ubo_sentinel.models.memo import Memo
-from ubo_sentinel.rules.engine import RuleEngine
+from ubo_sentinel.rules.engine import PathLimitExceeded, RuleEngine
 
 NOW = datetime(2026, 10, 6, 9, 30, tzinfo=UTC)
 ACME = "lei:FXS01TARGET000000000"
@@ -65,7 +65,7 @@ def candidate(entity_id, confidence=1.0, match_type="NAME_EXACT", source="fx_reg
 
 def test_every_gold_scenario_passes_from_query_to_decision(con, graph_t0, ontology, gold):
     reports = run_pipeline_suite(Supervisor(ontology, AuditLog()), gold, graph_t0, con)
-    assert len(reports) == len(gold) == 33
+    assert len(reports) == len(gold) == 35
     assert [(r.scenario_id, r.diffs) for r in reports if not r.passed] == []
     assert sum(report.uncited_claims for report in reports) == 0
     assert sum(r.paths_found for r in reports) == sum(r.paths_expected for r in reports) > 0
@@ -316,7 +316,15 @@ def test_an_agent_that_raises_is_not_screened_and_is_not_cached(screen):
     assert [e["event_type"] for e in log.records()] == ["SCREEN_FAILED", "RECOMMENDED"]
 
 
-def test_more_paths_than_the_pack_allows_is_a_review(screen):
+def test_more_paths_than_the_pack_allows_is_a_review(screen, monkeypatch):
+    """Paths are counted, not enumerated (Step 23); only inside a cycle above the
+    target are simple paths enumerated, within `max_paths` (`test_rules.py`). No
+    fixture has such a cycle, so the engine is made to stop here."""
+
+    def too_many(self, subgraph, matches):
+        raise PathLimitExceeded("A cycle above the target holds too many paths.")
+
+    monkeypatch.setattr(RuleEngine, "evaluate", too_many)
     pack = PACK.model_copy(update={"max_paths": 1})
     outcome = screen(HALCYON, pack=pack)
     decision = outcome.decision

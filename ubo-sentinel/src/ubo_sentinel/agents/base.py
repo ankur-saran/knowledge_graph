@@ -29,8 +29,10 @@ from ubo_sentinel.rules.pack import DEFAULT_PACK, RulePack
 # Intake selects, what the memo holds, what the guardrail checks. It is part of
 # every `decision_id`. 4: the memo's matches state their corroboration, and Intake
 # scores a name by its candidate's entity type (Step 19). 5: a screen as of a date,
-# in the decision and its id, and the `HISTORY_UNKNOWN` gap (Step 22).
-PIPELINE_VERSION = 5
+# in the decision and its id, and the `HISTORY_UNKNOWN` gap (Step 22). 6: the engine
+# configuration's hash in the decision and its id, and the memo's evidence paths the
+# shortest, with how many there are (Step 23).
+PIPELINE_VERSION = 6
 
 # How Intake arrived at the target.
 ResolutionMethod = Literal["TARGET_ID", "IDENTIFIER", "SOLE_NAME", "ANALYST_PICK", "NOT_FOUND"]

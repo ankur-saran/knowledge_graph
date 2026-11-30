@@ -6,6 +6,7 @@ eval/** text eol=lf
 eval/extraction/*.pdf -text
 rules/** text eol=lf
 ontology/** text eol=lf
+config/** text eol=lf
 
 # Sample files in the published formats: their bytes are hashed as published
 # (GLEIF writes CRLF), so git must not change them.

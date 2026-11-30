@@ -345,6 +345,11 @@ class GraphView:
             for item in found
         ]
 
+    def get_missing_source_records(self, provenances: list[Provenance]) -> list[Provenance]:
+        """The citations that name no record. Ids only, which no role sees masked."""
+        self._require_graph()
+        return queries.get_missing_source_records(self.store, provenances)
+
     def get_source_record(self, provenance: Provenance) -> dict[str, Any] | None:
         """The published record, or a stub when it concerns an entity this role sees masked."""
         self._require_graph()

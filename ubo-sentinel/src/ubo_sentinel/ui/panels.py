@@ -681,6 +681,8 @@ def glossary(memo: Memo) -> dict[str, str]:
         "PROGRAM_NOT_APPLIED": "A designation of a program the rule pack does not apply.",
         "TRUST_HOLDING": "A stake is held as a trustee: counted as the trustee's, and the"
         " beneficiaries are not known.",
+        "HISTORY_UNKNOWN": "Screened as of a date, a link or a designation whose source states"
+        " no period: read as in force that day, which it may not have been.",
     }
 
 

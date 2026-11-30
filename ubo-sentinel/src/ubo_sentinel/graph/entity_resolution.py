@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ubo_sentinel.graph.store import GraphStore, id_list
+from ubo_sentinel.models.engine_config import engine_config
 from ubo_sentinel.models.graph import CandidateLink, EntityMatch
 from ubo_sentinel.pipeline.entity_linking import BLOCK_PREFIX_LENGTH
 from ubo_sentinel.pipeline.jurisdiction import normalise_jurisdiction
@@ -29,12 +30,12 @@ from ubo_sentinel.pipeline.name_match import (
 # Lowest name score that is returned as a candidate. Below Silver's link floor
 # (`LINK_FLOOR`): a candidate is shown to a person, who chooses, so a typo is
 # better found than missed; a link carries a designation unseen, so it is held
-# to more.
-RESOLVE_FLOOR = 0.75
+# to more. In `config/engine.yaml` (`query:`, Step 23).
+RESOLVE_FLOOR = engine_config().query.resolve_floor
 
 # Names scored for one query at most. Blocks are read from the rarest to the
 # most common until this many names are in hand.
-CANDIDATE_CAP = 5000
+CANDIDATE_CAP = engine_config().query.candidate_cap
 
 _LEI = re.compile(r"^[A-Z0-9]{18}[0-9]{2}$")
 

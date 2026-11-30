@@ -21,6 +21,7 @@ from ubo_sentinel.audit.log import AuditLog
 from ubo_sentinel.graph.store import GraphNotBuilt, evidence_info
 from ubo_sentinel.models.canonical import canonical_json, sha256_hex
 from ubo_sentinel.models.decision import Decision
+from ubo_sentinel.models.engine_config import engine_config, engine_config_path
 from ubo_sentinel.models.ontology import OntologyConfig
 from ubo_sentinel.pipeline import bronze, gold, silver
 from ubo_sentinel.pipeline.bronze import UnknownSnapshotSet
@@ -191,6 +192,13 @@ def _not_replayable_here(decision: Decision, payload: dict[str, Any]) -> str | N
         return (
             "The recorded rule pack no longer gives the recorded hash:"
             f" the rule engine has changed (RULES_VERSION is {RULES_VERSION})."
+        )
+    current = engine_config().engine_config_hash
+    if decision.engine_config_hash != current:
+        return (
+            f"The decision was made under engine configuration"
+            f" {(decision.engine_config_hash or 'none')[:16]}; this is {current[:16]}"
+            f" ({engine_config_path()})."
         )
     return None
 

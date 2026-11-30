@@ -33,7 +33,8 @@ from ubo_sentinel.models.rule_result import RuleResult
 _CODE_SPAN = re.compile(r"`([^`]*)`")
 _BOLD_SPAN = re.compile(r"\*\*(.+?)\*\*")
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+# A figure, with its thousands grouped by commas or not ("62,500 paths", Step 23).
+_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)|\d+(?:\.\d+)?")
 
 
 def _leaves(value: Any) -> list[Any]:
@@ -78,7 +79,7 @@ def check_prose(text: str, memo: Memo) -> list[str]:
     if any(found not in strings for found in _DATE.findall(rest)):
         faults.add("the memo text has a date that the memo does not hold")
     rest = _DATE.sub(" ", rest)
-    if any(Decimal(found) not in numbers for found in _NUMBER.findall(rest)):
+    if any(Decimal(found.replace(",", "")) not in numbers for found in _NUMBER.findall(rest)):
         faults.add("the memo text has a number that the memo does not hold")
     return sorted(faults)
 
@@ -125,20 +126,16 @@ def check_memo(memo: Memo, state: PipelineState, store: GraphStore) -> list[str]
         warnings.add("the memo refers to an entity or edge it does not describe")
     warnings.update(f"the memo disagrees with the rules on {name}" for name in _agrees(memo, state))
 
-    # Every citation leads to a record of the screened set.
+    # Every citation leads to a record of the screened set, looked up all at once.
     snapshots = set(store.snapshot_set.snapshot_ids.values())
-    checked = set()
+    records = []
     for citation in memo.citations():
-        if citation.provenance is None:
-            if citation.ref_id not in snapshots:
-                warnings.add("a citation names a snapshot outside the screened set")
-            continue
-        key = citation.provenance.sort_key()
-        if key in checked:
-            continue
-        checked.add(key)
-        if queries.get_source_record(store, citation.provenance) is None:
-            warnings.add("a citation names a record that does not exist")
+        if citation.provenance is not None:
+            records.append(citation.provenance)
+        elif citation.ref_id not in snapshots:
+            warnings.add("a citation names a snapshot outside the screened set")
+    if queries.get_missing_source_records(store, records):
+        warnings.add("a citation names a record that does not exist")
 
     try:
         warnings.update(check_prose(render_memo(memo), memo))

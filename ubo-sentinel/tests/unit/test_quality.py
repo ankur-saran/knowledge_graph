@@ -100,8 +100,9 @@ def test_the_report_counts_stakes_by_source_and_psc_statements(con, ontology):
     }
     # A stake held as trustee has its own basis (Step 21); a control right so held is noted.
     assert report["noted"] == {"ch_psc": {"TRUST_OR_FIRM_CONTROL": 1}}
+    # Only the ceased statement: a ceased PSC is kept with its period (Step 22).
     assert report["filtered"]["ch_psc"] == {
-        "CEASED": 2,
+        "CEASED": 1,
         "NO_ENDS": 1,
         "NO_REGISTRABLE_PERSON": 1,
         "UNSUPPORTED_NATURE": 1,

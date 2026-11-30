@@ -191,15 +191,17 @@ def _designations_on_several_lists(
 
 
 def _stake_coverage(con: duckdb.DuckDBPyConnection, set_id: str) -> dict[str, dict[str, int]]:
-    """`OWNS` edges by the source of the record that decides them: an exact stake
-    (`point`), a stated range (`range`) or none (`none`)."""
+    """`OWNS` edges in force by the source of the record that decides them: an exact
+    stake (`point`), a stated range (`range`) or none (`none`). An ended edge (Step 22)
+    is left out, so the census reads as it did before ended records were kept."""
     rows = con.execute(
         """
         SELECT source,
             count(*) FILTER (WHERE pct IS NOT NULL),
             count(*) FILTER (WHERE pct IS NULL AND pct_high IS NOT NULL),
             count(*) FILTER (WHERE pct_high IS NULL)
-        FROM silver_relationships WHERE snapshot_set_id = ? AND rel_type = 'OWNS'
+        FROM silver_relationships
+        WHERE snapshot_set_id = ? AND rel_type = 'OWNS' AND is_current
         GROUP BY source ORDER BY source
         """,
         [set_id],

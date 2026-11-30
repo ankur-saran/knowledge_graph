@@ -59,13 +59,15 @@ def compute_decision_id(
     pipeline_version: int,
     query_identifiers: dict[str, str] | None = None,
     as_of: date | None = None,
+    engine_config_hash: str | None = None,
 ) -> str:
     """Deterministic id over the resolved snapshot ids, never the set alias.
 
     When no target was resolved, what was asked for takes its place. The
     graph digest and the pipeline version are part of it, so a change to the
     transform or to the agents gives a new id even when the package version
-    has not moved.
+    has not moved. So is the engine configuration's hash (Step 23); a decision
+    recorded before it existed has none, and its id is recomputed without it.
     """
     subject = target_id if target_id is not None else not_found_subject(query, query_identifiers)
     parts: list[object] = [
@@ -81,6 +83,8 @@ def compute_decision_id(
     # set as it stands; the date is added only when given.
     if as_of is not None:
         parts.append(as_of.isoformat())
+    if engine_config_hash is not None:
+        parts.append({"engine_config_hash": engine_config_hash})
     return short_id(parts)
 
 
@@ -118,6 +122,12 @@ class Decision(BaseModel):
     # The date the screen read the graph as of (Step 22). In the canonical
     # payload; left out of the dump when None.
     as_of: date | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The hash of the engine configuration the screen ran under (`config/engine.yaml`,
+    # Step 23). In the canonical payload and the id; None only on a decision recorded
+    # before it existed, and then left out of the dump.
+    engine_config_hash: NonEmptyStr | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     created_at: UtcDatetime
     # Empty on a RECOMMENDED decision; filled when the view is rebuilt from the audit log.
     reviewed_by: str | None = None
@@ -154,6 +164,7 @@ class Decision(BaseModel):
             self.pipeline_version,
             self.query_identifiers,
             self.as_of,
+            self.engine_config_hash,
         )
         if self.decision_id != expected:
             raise ValueError(f"decision_id does not match its inputs (expected {expected})")

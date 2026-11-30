@@ -288,9 +288,11 @@ def test_psc_holders_are_people_or_companies_and_a_uk_company_is_its_own_record(
         for r in rows(con, "silver_entities", built, source="companies_house")
         if "/persons-with-significant-control/" in r["id"]
     }
-    # Ceased (Anna Quarry) and nameless records are no holder; the UK companies
-    # that hold others (Pellmoor, Hollinworth) are their own company records.
+    # A nameless record is no holder; the UK companies that hold others (Pellmoor,
+    # Hollinworth) are their own company records. A ceased PSC (Anna Quarry) is
+    # kept with its period, so its edge has both ends (Step 22).
     assert people == {
+        "Ms Anna Quarry": "Person",
         "Mr Viktor Lomanov": "Person",
         "Mr Daniel Okafor": "Person",
         "Mrs Isla Brae": "Person",
@@ -351,10 +353,10 @@ def test_statements_are_reporting_exceptions_and_the_rest_are_counted(con, built
         "SELECT counts FROM silver_builds WHERE snapshot_set_id = ?", [built]
     ).fetchone()
     counts = json.loads(counts)
-    # A ceased PSC and a ceased statement; a record with no company; the nominee
-    # nature; "no registrable person" (recorded, no gap).
+    # A ceased statement (a ceased PSC is kept with its period, Step 22); a record
+    # with no company; the nominee nature; "no registrable person" (recorded, no gap).
     assert counts["filtered"]["ch_psc"] == {
-        "CEASED": 2,
+        "CEASED": 1,
         "NO_ENDS": 1,
         "NO_REGISTRABLE_PERSON": 1,
         "UNSUPPORTED_NATURE": 1,

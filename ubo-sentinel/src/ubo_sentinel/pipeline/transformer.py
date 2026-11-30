@@ -13,6 +13,7 @@ import duckdb
 
 from ubo_sentinel import __version__
 from ubo_sentinel.models.canonical import canonical_json
+from ubo_sentinel.models.engine_config import engine_config
 from ubo_sentinel.models.ontology import OntologyConfig
 from ubo_sentinel.models.relationship import ended_relationship_id, relationship_id
 from ubo_sentinel.models.sanction import sanction_id
@@ -121,6 +122,9 @@ def build_params() -> dict[str, Any]:
         "link_floor": LINK_FLOOR,
         "link_candidate_cap": LINK_CANDIDATE_CAP,
         "link_block_max": LINK_BLOCK_MAX,
+        # The `build:` section of `config/engine.yaml` (Step 23): a set built under
+        # other values is refused, not reused.
+        "engine_config_build": engine_config().build_hash,
         "source_rank": SOURCE_RANK,
         "source_tie": SOURCE_TIE,
         "transform_version": TRANSFORM_VERSION,

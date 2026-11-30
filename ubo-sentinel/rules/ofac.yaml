@@ -65,5 +65,9 @@ duplicate_link_review: true
 
 max_depth: 5
 max_depth_down: 1
-# Evidence paths one screen may enumerate before it stops and asks for review.
+# Simple paths one screen may enumerate inside one cycle before it stops and asks
+# for review. Paths are otherwise counted, never enumerated (Step 23).
 max_paths: 5000
+# The shortest evidence paths a memo shows from each designation; it states how many
+# there are in all.
+max_evidence_paths: 20

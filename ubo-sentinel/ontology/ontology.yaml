@@ -32,29 +32,29 @@ edge_types:
   OWNS:
     subject: {role: owner, labels: [LegalEntity, Person]}
     object: {role: asset, labels: [LegalEntity, Vessel, Aircraft]}
-    properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate]
+    properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate, valid_from, valid_to]
   CONSOLIDATED_BY:
     subject: {role: child, labels: [LegalEntity]}
     object: {role: parent, labels: [LegalEntity]}
-    properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate]
+    properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate, valid_from, valid_to]
   CONTROLS:
     subject: {role: controller, labels: [LegalEntity, Person]}
     object: {role: controlled, labels: [LegalEntity, Vessel, Aircraft]}
-    properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate]
+    properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate, valid_from, valid_to]
   # Family or associate (OpenSanctions). No direction: the ends are in id order.
   # Never ownership, never a hop; a screen reads it only between two of its nodes.
   RELATED_TO:
     subject: {role: person, labels: [Person]}
     object: {role: relative, labels: [Person]}
     # The stake columns are those of every edge; a relation leaves them empty.
-    properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate]
+    properties: [id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest, basis, is_ultimate, valid_from, valid_to]
 
 # Designations are rows in a table keyed by node id, not edges.
 designations:
   table: graph_sanctions
   keyed_by: node_id
   properties: [id, entity_id, designated_entity_id, program, list_date, list_source, is_active, match_type,
-               match_confidence]
+               match_confidence, start_date, end_date]
 
 # Carried by every node, edge and designation.
 provenance:

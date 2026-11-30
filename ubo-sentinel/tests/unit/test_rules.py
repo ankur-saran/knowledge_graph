@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 from ubo_sentinel.cli.app import app
 from ubo_sentinel.graph.store import GraphStore
 from ubo_sentinel.models import EffectiveExposure
+from ubo_sentinel.models.engine_config import engine_config
 from ubo_sentinel.pipeline.entity_linking import LINK_FLOOR
 from ubo_sentinel.rules import pack as pack_module
 from ubo_sentinel.rules.engine import (
@@ -507,11 +508,41 @@ def test_exposure_is_not_computed_for_a_blocked_target_or_over_control_links():
     assert control.effective_exposure == EffectiveExposure()
 
 
-def test_too_many_paths_stop_the_screen():
+def test_paths_are_counted_and_only_a_cycle_is_enumerated_within_a_limit():
+    """Step 23: an acyclic graph has no path limit; inside a cycle the simple paths
+    are enumerated within `max_paths` times the configured steps per path."""
     diamond = [edge("A", "X", 30), edge("A", "Y", 30), edge("X", "T", 50), edge("Y", "T", 50)]
-    assert len(evaluate(graph("T", diamond), [designated("A")]).paths) == 2
+    result = evaluate(graph("T", diamond), [designated("A")], max_paths=1)
+    assert (len(result.paths), result.paths_total) == (2, 2)
+    assert result.effective_exposure.sum_pct == Decimal("30")
+
+    cycle = [edge("A", "X", 30), edge("X", "Y", 30), edge("Y", "X", 30)]
+    cycle += [edge("X", "T", 50), edge("Y", "T", 50)]
+    subgraph = graph("T", cycle)
+    # A→X→T and A→X→Y→T: inside the cycle, only simple paths.
+    assert evaluate(subgraph, [designated("A")], max_paths=1).paths_total == 2
+    config = engine_config()
+    tight = config.model_copy(
+        update={"query": config.query.model_copy(update={"component_steps_per_path": 1})}
+    )
+    pack = RulePack.model_validate({**PACK.model_dump(), "max_paths": 1})
     with pytest.raises(PathLimitExceeded, match="max_paths"):
-        evaluate(graph("T", diamond), [designated("A")], max_paths=1)
+        RuleEngine(pack, tight).evaluate(subgraph, [designated("A")])
+
+
+def test_a_memo_shows_the_shortest_paths_and_counts_them_all():
+    """`max_evidence_paths` per designation, fewest hops first, then by node ids."""
+    layers = [edge("A", f"M{i}", 10) for i in range(3)]
+    layers += [edge(f"M{i}", f"N{j}", 10) for i in range(3) for j in range(3)]
+    layers += [edge(f"N{j}", "T", 10) for j in range(3)] + [edge("A", "T", 5)]
+    result = evaluate(graph("T", layers), [designated("A")], max_evidence_paths=4)
+    assert result.paths_total == 10
+    assert [path.node_ids for path in result.paths] == [
+        ["A", "M0", "N0", "T"],
+        ["A", "M0", "N1", "T"],
+        ["A", "M0", "N2", "T"],
+        ["A", "T"],
+    ]
 
 
 # --- control links ----------------------------------------------------------------------
@@ -550,6 +581,23 @@ def test_a_chain_of_control_links_alone_is_reviewed_even_when_the_pack_says_targ
         "CONTROL_LINK"
     ]
     assert evaluate(graph("T", chain), [designated("D")], control_link_review=False).reasons == []
+
+
+def test_a_party_flagged_later_on_a_control_chain_never_clears_it():
+    """RULES_VERSION 7: D controls M, which holds 10 % of the target. Designating M as
+    well leaves the chain D's, since it crossed control before reaching M."""
+    control, stake = edge("D", "M", rel="CONTROLS"), edge("M", "T", 10)
+    subgraph = graph("T", [control, stake])
+    for matches in ([designated("D")], [designated("D"), designated("M")]):
+        result = evaluate(subgraph, matches, control_link_scope="target")
+        assert (result.recommendation, result.reasons) == ("REVIEW", ["CONTROL_LINK"])
+        assert [(f.subject_id, f.edge_ids) for f in result.findings] == [
+            ("D", sorted([control.id, stake.id]))
+        ]
+    # A chain whose control link is past a flagged party is that party's alone.
+    below = graph("T", [edge("D", "M", 10), edge("M", "N", rel="CONTROLS"), edge("N", "T", 10)])
+    result = evaluate(below, [designated("D"), designated("M")], control_link_scope="target")
+    assert [f.subject_id for f in result.findings if f.code == "CONTROL_LINK"] == ["M"]
 
 
 @pytest.mark.parametrize("scope", ["upstream", "target"])

@@ -20,6 +20,18 @@ def quantize(value: Decimal) -> Decimal:
 
 
 def _normalise(obj: Any) -> Any:
+    # The exact built-in types first, as they come most often: a memo of a large
+    # group is a few hundred thousand of them (Step 23). Each gives what the
+    # general checks below would.
+    kind = type(obj)
+    if kind is str or kind is int or kind is bool or kind is float or obj is None:
+        return obj
+    if kind is dict:
+        return {
+            key if type(key) is str else str(key): _normalise(value) for key, value in obj.items()
+        }
+    if kind is list:
+        return [_normalise(value) for value in obj]
     if isinstance(obj, BaseModel):
         return _normalise(obj.model_dump())
     if isinstance(obj, Decimal):

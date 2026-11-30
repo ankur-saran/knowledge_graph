@@ -55,3 +55,4 @@ duplicate_link_review: true
 max_depth: 5
 max_depth_down: 1
 max_paths: 5000
+max_evidence_paths: 20

@@ -26,8 +26,10 @@ DEFAULT_PACK = "ofac"
 # part of `rule_pack_hash`, and so of every `decision_id`. 4: stakes as ranges,
 # and the measures a pack tests (Step 16). 5: a name match blocks only when a
 # listed corroborator agrees and none conflicts (Step 19). 6: programs, control
-# that blocks and holdings of related holders (Step 20).
-RULES_VERSION = 6
+# that blocks and holdings of related holders (Step 20). 7: a control chain is its
+# first party's when it crosses control before another flagged party, so one more
+# designation never clears it; exposure and evidence without enumerating paths (Step 23).
+RULES_VERSION = 7
 
 ThresholdPct = Annotated[Decimal, Field(gt=0, le=100)]
 
@@ -105,7 +107,11 @@ class RulePack(BaseModel):
     duplicate_link_review: bool
     max_depth: int = Field(ge=1)
     max_depth_down: int = Field(ge=0)
+    # The simple paths a screen may enumerate inside one cycle (Step 23: paths are
+    # otherwise counted, never enumerated).
     max_paths: int = Field(ge=1)
+    # The shortest paths a memo shows from each designation that starts one.
+    max_evidence_paths: int = Field(ge=1)
     # The one optional key: what a memo says about the pack's standing ("illustrative
     # — not validated by counsel"). Left out of the dump when absent, so a pack
     # without one hashes as it did before the key existed.

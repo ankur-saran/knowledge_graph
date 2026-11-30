@@ -21,14 +21,16 @@ associate relation are reviewed together (`aggregate_related`). A RELATED_TO
 edge is never a hop: it is read only between two holders of one entity.
 """
 
+import heapq
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from decimal import ROUND_DOWN, ROUND_UP, Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path
 
 from ubo_sentinel.models.canonical import DECIMAL_QUANTUM
+from ubo_sentinel.models.engine_config import EngineConfig, engine_config
 from ubo_sentinel.models.entity import Entity
 from ubo_sentinel.models.evidence import (
     DataGap,
@@ -62,12 +64,10 @@ OWNERSHIP_RELATIONS = frozenset({"OWNS", "CONSOLIDATED_BY"})
 UNMAINTAINED_LEI_STATUSES = frozenset({"LAPSED", "RETIRED", "MERGED", "DUPLICATE", "ANNULLED"})
 
 _RELATION_ORDER = {"OWNS": 0, "CONSOLIDATED_BY": 1, "CONTROLS": 2}
-# The path search gives up after this many steps for each path it may return.
-_STEPS_PER_PATH = 100
 
 
 class PathLimitExceeded(RuntimeError):
-    """The subgraph has more evidence paths than the rule pack allows one screen."""
+    """A cycle above the target holds more simple paths than one screen may enumerate."""
 
 
 # --- stakes ------------------------------------------------------------------------------
@@ -293,21 +293,6 @@ class _Holding:
         return [found[1] for hop in self.hops if (found := hop.stake(self.measure))]
 
 
-@dataclass(frozen=True)
-class _Path:
-    """A simple path from a blocked or possibly-blocked node down to the target."""
-
-    start: str
-    hops: tuple[Hop, ...]
-
-    @property
-    def nodes(self) -> list[str]:
-        return [self.start, *(hop.lower for hop in self.hops)]
-
-    def to_evidence(self) -> EvidencePath:
-        return EvidencePath(node_ids=self.nodes, edge_ids=[hop.edge.id for hop in self.hops])
-
-
 def _decimal(value: Fraction, up: bool = False) -> Decimal:
     """An exact value as a 4-place Decimal, for reporting. Tests compare the exact value.
 
@@ -360,10 +345,321 @@ class _Members:
         )
 
 
+def is_control_hop(hop: Hop) -> bool:
+    """A hop of control only, that the pack reviews: control it blocks on is applied."""
+    return not hop.ownership and bool(hop.control_edges)
+
+
+# --- the paths to the target, without enumerating them (Step 23) --------------------------
+
+# A key of the condensed graph: ("n", node) for a node alone in its component; for a
+# node of a cycle, ("in", node) where a path enters it and ("out", node) where it leaves.
+Key = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class _Segment:
+    """An edge of the condensed graph: one hop between components, or a simple path
+    inside a cycle from the node it entered at to the node it leaves from (no hop
+    when the two are one node)."""
+
+    tail: Key
+    head: Key
+    hops: tuple[Hop, ...]
+
+
+@dataclass(frozen=True)
+class _Flow:
+    """What the paths from one key to the target come to, for exposure.
+
+    Each path's value is the product of its hops' stakes, as a fraction of one;
+    `low` and `high` are taken over the paths whose every hop states a stake.
+    """
+
+    reaches: bool = False
+    # Some path holds a hop with no stake.
+    unknown: bool = False
+    staked: bool = False
+    sum_low: Fraction = Fraction(0)
+    sum_high: Fraction = Fraction(0)
+    max_low: Fraction = Fraction(0)
+    max_high: Fraction = Fraction(0)
+    low_closed: bool = True
+    high_closed: bool = True
+
+
+_AT_TARGET = _Flow(True, False, True, Fraction(1), Fraction(1), Fraction(1), Fraction(1))
+
+
+def _components(out: dict[str, list[Hop]]) -> dict[str, int]:
+    """Node -> the number of its strongly connected component (Tarjan's, iterative)."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    on_stack: set[str] = set()
+    stack: list[str] = []
+    component: dict[str, int] = {}
+    number = 0
+    for root in sorted(out):
+        if root in index:
+            continue
+        work = [(root, iter(out[root]))]
+        index[root] = low[root] = len(index)
+        stack.append(root)
+        on_stack.add(root)
+        while work:
+            node_id, hops = work[-1]
+            pushed = False
+            for hop in hops:
+                lower = hop.lower
+                if lower not in index:
+                    index[lower] = low[lower] = len(index)
+                    stack.append(lower)
+                    on_stack.add(lower)
+                    work.append((lower, iter(out[lower])))
+                    pushed = True
+                    break
+                if lower in on_stack:
+                    low[node_id] = min(low[node_id], index[lower])
+            if pushed:
+                continue
+            work.pop()
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[node_id])
+            if low[node_id] == index[node_id]:
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    component[member] = number
+                    if member == node_id:
+                        break
+                number += 1
+    return component
+
+
+class _Dag:
+    """The simple paths to the target, as the paths of a DAG.
+
+    The hops that may lead to the target (none from the target itself) are
+    condensed into strongly connected components. A simple path to the target is
+    then exactly one path of this DAG: it crosses each component once, by a
+    simple path inside it. So a sum, a count or a set over the paths is taken by
+    dynamic programming over the segments, and simple paths are enumerated only
+    inside a cycle, within a step budget.
+    """
+
+    def __init__(
+        self,
+        assets: dict[str, list[Hop]],
+        target: str,
+        keep: Callable[[Hop], bool],
+        budget: int,
+        message: str,
+    ) -> None:
+        self.target = target
+        self.target_key: Key = ("n", target)
+        into: dict[str, list[Hop]] = defaultdict(list)
+        for node_id, hops in assets.items():
+            if node_id != target:
+                for hop in hops:
+                    if keep(hop):
+                        into[hop.lower].append(hop)
+        # Every node that reaches the target by the hops kept.
+        reach, todo = {target}, [target]
+        while todo:
+            for hop in into[todo.pop()]:
+                if hop.upper not in reach:
+                    reach.add(hop.upper)
+                    todo.append(hop.upper)
+        self.nodes = reach
+        out = {
+            node_id: [hop for hop in assets.get(node_id, ()) if keep(hop) and hop.lower in reach]
+            for node_id in reach
+        }
+        out[target] = []
+        component = _components(out)
+        size: dict[int, int] = defaultdict(int)
+        for node_id in reach:
+            size[component[node_id]] += 1
+        self.cyclic = {node_id for node_id in reach if size[component[node_id]] > 1}
+
+        segments: list[_Segment] = []
+        for node_id in sorted(reach):
+            for hop in out[node_id]:
+                if component[hop.lower] != component[node_id]:
+                    segments.append(_Segment(self.leave(node_id), self.enter(hop.lower), (hop,)))
+        steps = 0
+        for start in sorted(self.cyclic):
+            stack: list[tuple[str, tuple[Hop, ...]]] = [(start, ())]
+            while stack:
+                node_id, hops = stack.pop()
+                steps += 1
+                if steps > budget:
+                    raise PathLimitExceeded(message)
+                segments.append(_Segment(("in", start), ("out", node_id), hops))
+                seen = {start, *(hop.lower for hop in hops)}
+                for hop in reversed(out[node_id]):
+                    if hop.lower not in seen and component[hop.lower] == component[start]:
+                        stack.append((hop.lower, (*hops, hop)))
+
+        leaving: dict[Key, list[_Segment]] = defaultdict(list)
+        for segment in segments:
+            leaving[segment.tail].append(segment)
+        order = _heads_first(leaving, self.target_key)
+        # A node of a cycle may be left only towards nodes of its own cycle: its "out"
+        # key then leads nowhere. Every key kept reaches the target.
+        alive = {self.target_key}
+        for key in order:
+            if any(segment.head in alive for segment in leaving[key]):
+                alive.add(key)
+        self.leaving = {
+            key: [segment for segment in leaving[key] if segment.head in alive]
+            for key in order
+            if key in alive
+        }
+        self.order = [key for key in order if key in alive]
+        self.segments = [segment for key in self.order for segment in self.leaving[key]]
+
+    def enter(self, node_id: str) -> Key:
+        return ("in", node_id) if node_id in self.cyclic else ("n", node_id)
+
+    def leave(self, node_id: str) -> Key:
+        return ("out", node_id) if node_id in self.cyclic else ("n", node_id)
+
+    def start(self, node_id: str) -> Key | None:
+        """The key a path from the node starts at; None when it reaches no target."""
+        return self.enter(node_id) if node_id in self.nodes else None
+
+    def forward(
+        self, keys: Iterable[Key], usable: Callable[[_Segment], bool] = lambda _: True
+    ) -> list[_Segment]:
+        """The usable segments reached from `keys` by usable segments."""
+        todo = list(keys)
+        seen, found = set(todo), []
+        while todo:
+            for segment in self.leaving.get(todo.pop(), ()):
+                if usable(segment):
+                    found.append(segment)
+                    if segment.head not in seen:
+                        seen.add(segment.head)
+                        todo.append(segment.head)
+        return found
+
+    def counts(self) -> dict[Key, int]:
+        """Key -> the number of simple paths from it to the target."""
+        count = {self.target_key: 1}
+        for key in self.order:
+            if key != self.target_key:
+                count[key] = sum(count[segment.head] for segment in self.leaving[key])
+        return count
+
+    def shortest(self, node_id: str, limit: int) -> list[tuple[tuple[str, ...], tuple[Hop, ...]]]:
+        """Up to `limit` paths from the node to the target: fewest hops, then node ids.
+
+        A best-first search over the DAG, bounded by each key's distance to the
+        target, which is exact here: every key reaches the target.
+        """
+        distance = {self.target_key: 0}
+        for key in self.order:
+            if key != self.target_key:
+                distance[key] = min(
+                    len(segment.hops) + distance[segment.head] for segment in self.leaving[key]
+                )
+        start = self.start(node_id)
+        if start is None:
+            return []
+        found: list[tuple[tuple[str, ...], tuple[Hop, ...]]] = []
+        pushed = 0
+        heap: list[tuple[int, tuple[str, ...], Key, int, tuple[Hop, ...]]] = [
+            (distance[start], (node_id,), start, 0, ())
+        ]
+        while heap and len(found) < limit:
+            _, nodes, key, _, hops = heapq.heappop(heap)
+            if key == self.target_key:
+                found.append((nodes, hops))
+                continue
+            for segment in self.leaving[key]:
+                pushed += 1
+                more = (*hops, *segment.hops)
+                heapq.heappush(
+                    heap,
+                    (
+                        len(more) + distance[segment.head],
+                        (*nodes, *(hop.lower for hop in segment.hops)),
+                        segment.head,
+                        pushed,
+                        more,
+                    ),
+                )
+        return found
+
+
+def _heads_first(leaving: dict[Key, list[_Segment]], target_key: Key) -> list[Key]:
+    """Every key, each after every key its segments lead to (the target first)."""
+    keys = set(leaving) | {target_key}
+    keys |= {segment.head for segments in leaving.values() for segment in segments}
+    waiting = {key: len(leaving.get(key, ())) for key in keys}
+    entering: dict[Key, list[Key]] = defaultdict(list)
+    for key, segments in leaving.items():
+        for segment in segments:
+            entering[segment.head].append(key)
+    ready = sorted(key for key, count in waiting.items() if count == 0)
+    order: list[Key] = []
+    while ready:
+        key = ready.pop()
+        order.append(key)
+        for tail in entering[key]:
+            waiting[tail] -= 1
+            if waiting[tail] == 0:
+                ready.append(tail)
+    return order
+
+
+def _factor(segment: _Segment) -> Stake | None:
+    """A segment's stakes multiplied, as a fraction of one (low, high and their bounds);
+    None when a hop states no stake."""
+    low, high, low_closed, high_closed = Fraction(1), Fraction(1), True, True
+    for hop in segment.hops:
+        largest = hop.largest
+        if largest is None:
+            return None
+        stake = largest[0]
+        low, high = low * stake.low / 100, high * stake.high / 100
+        low_closed, high_closed = low_closed and stake.low_closed, high_closed and stake.high_closed
+    return Stake(low, high, low_closed, high_closed)
+
+
+def _combine(items: Iterable[tuple[Stake | None, _Flow]]) -> _Flow:
+    """A key's flow from its segments: each a factor (None when a hop states no
+    stake) and the flow of the key it leads to, which reaches the target."""
+    unknown = staked = reaches = False
+    sum_low = sum_high = max_low = max_high = Fraction(0)
+    low_closed = high_closed = True
+    for factor, head in items:
+        reaches = True
+        if factor is None:
+            unknown = True
+            continue
+        unknown = unknown or head.unknown
+        if not head.staked:
+            continue
+        staked = True
+        sum_low += factor.low * head.sum_low
+        sum_high += factor.high * head.sum_high
+        max_low = max(max_low, factor.low * head.max_low)
+        max_high = max(max_high, factor.high * head.max_high)
+        low_closed = low_closed and factor.low_closed and head.low_closed
+        high_closed = high_closed and factor.high_closed and head.high_closed
+    return _Flow(
+        reaches, unknown, staked, sum_low, sum_high, max_low, max_high, low_closed, high_closed
+    )
+
+
 class RuleEngine:
-    def __init__(self, pack: RulePack) -> None:
+    def __init__(self, pack: RulePack, config: EngineConfig | None = None) -> None:
         self.pack = pack
         self.rule_pack_hash = pack.rule_pack_hash
+        self.steps_per_path = (config or engine_config()).query.component_steps_per_path
 
     @classmethod
     def load(cls, path: Path) -> "RuleEngine":
@@ -371,7 +667,7 @@ class RuleEngine:
 
     def evaluate(self, subgraph: SubGraph, sanction_matches: list[SanctionMatch]) -> RuleResult:
         """Screen `subgraph.target_id`. Raises `PathLimitExceeded`."""
-        return _Evaluation(self.pack, subgraph, sanction_matches).result()
+        return _Evaluation(self.pack, subgraph, sanction_matches, self.steps_per_path).result()
 
 
 def in_scope(pack: RulePack, match: SanctionMatch) -> list[Sanction]:
@@ -455,8 +751,15 @@ def _classify(pack: RulePack, match: SanctionMatch) -> BlockSet | None:
 class _Evaluation:
     """One run of the rules over one subgraph."""
 
-    def __init__(self, pack: RulePack, subgraph: SubGraph, matches: list[SanctionMatch]) -> None:
+    def __init__(
+        self,
+        pack: RulePack,
+        subgraph: SubGraph,
+        matches: list[SanctionMatch],
+        steps_per_path: int,
+    ) -> None:
         self.pack = pack
+        self.steps_per_path = steps_per_path
         self.subgraph = subgraph
         self.target = subgraph.target_id
         # Context below the target takes no part in the rules.
@@ -488,6 +791,22 @@ class _Evaluation:
             if hop is not None:
                 self.owners[lower].append(hop)
                 self.assets[upper].append(hop)
+        # The paths to the target, condensed (Step 23): over every hop, and over the
+        # hops that are not ultimate-parent records alone. A party that reaches the
+        # target without such a shortcut is read over the second: its paths that use
+        # one restate the direct chain.
+        budget = pack.max_paths * steps_per_path
+        message = (
+            f"A cycle above {self.target} holds more simple paths than {pack.max_paths}"
+            " allows one screen to enumerate (rule pack 'max_paths')."
+        )
+        self.full = _Dag(self.assets, self.target, lambda hop: True, budget, message)
+        shortcut = any(hop.ultimate_only for hops in self.assets.values() for hop in hops)
+        self.direct = (
+            _Dag(self.assets, self.target, lambda hop: not hop.ultimate_only, budget, message)
+            if shortcut
+            else self.full
+        )
 
     # --- seeds -----------------------------------------------------------------------------
 
@@ -723,90 +1042,167 @@ class _Evaluation:
             if not added:
                 return members
 
-    # --- paths -----------------------------------------------------------------------------
+    # --- paths, without enumerating them (Step 23) -----------------------------------------
 
-    def _paths(self, starts: set[str]) -> list[_Path]:
-        """Every simple path from a start down to the target.
+    def _grouped(self, starts: Iterable[str]) -> list[tuple[_Dag, list[str]]]:
+        """The starts that reach the target, by the condensed graph each is read over."""
+        direct = sorted(s for s in starts if s in self.direct.nodes)
+        rest = sorted(s for s in starts if s not in self.direct.nodes and s in self.full.nodes)
+        if self.direct is self.full:
+            return [(self.full, direct)] if direct else []
+        return [(dag, group) for dag, group in ((self.direct, direct), (self.full, rest)) if group]
 
-        Where a start reaches the target without an ultimate-parent shortcut,
-        its paths that use one are left out: they restate the direct chain.
-        """
-        limit = self.pack.max_paths
-        found: list[_Path] = []
-        steps = 0
-        for start in sorted(starts):
-            if start == self.target:
-                found.append(_Path(start, ()))
-                continue
-            own: list[_Path] = []
-            stack: list[tuple[str, tuple[Hop, ...]]] = [(start, ())]
-            while stack:
-                node_id, hops = stack.pop()
-                steps += 1
-                if steps > limit * _STEPS_PER_PATH:
-                    raise PathLimitExceeded(self._limit_message())
-                seen = {start, *(hop.lower for hop in hops)}
-                for hop in reversed(self.assets[node_id]):
-                    if hop.lower in seen:
-                        continue
-                    if hop.lower == self.target:
-                        own.append(_Path(start, (*hops, hop)))
-                    else:
-                        stack.append((hop.lower, (*hops, hop)))
-                if len(found) + len(own) > limit:
-                    raise PathLimitExceeded(self._limit_message())
-            direct = [path for path in own if not any(hop.ultimate_only for hop in path.hops)]
-            found.extend(direct or own)
-        return found
+    def _on_path(self, starts: set[str]) -> tuple[set[str], dict[tuple[str, str], Hop]]:
+        """The nodes and hops on some path from a start down to the target."""
+        nodes: set[str] = set()
+        hops: dict[tuple[str, str], Hop] = {}
+        for dag, group in self._grouped(starts):
+            nodes.update(group)
+            for segment in dag.forward(dag.enter(s) for s in group):
+                for hop in segment.hops:
+                    hops[hop.upper, hop.lower] = hop
+                    nodes.add(hop.lower)
+        return nodes, hops
 
-    def _limit_message(self) -> str:
-        return (
-            f"The graph above {self.target} has more than {self.pack.max_paths} evidence paths"
-            " (rule pack 'max_paths')."
-        )
+    def _evidence(self, seeds: set[str]) -> tuple[list[EvidencePath], int]:
+        """Up to `max_evidence_paths` shortest paths per seed, and how many paths there are."""
+        shown: list[EvidencePath] = []
+        total = 0
+        for dag, group in self._grouped(seeds):
+            count = dag.counts()
+            for seed in group:
+                total += count[dag.enter(seed)]
+                for nodes, hops in dag.shortest(seed, self.pack.max_evidence_paths):
+                    shown.append(
+                        EvidencePath(node_ids=list(nodes), edge_ids=[hop.edge.id for hop in hops])
+                    )
+        return shown, total
 
     def _exposure(
-        self, paths: list[_Path], blocked: set[str]
-    ) -> tuple[EffectiveExposure, Stake | None, list[_Path]]:
-        """Exposure, its exact sum, and the paths it was taken over.
+        self, blocked: set[str]
+    ) -> tuple[EffectiveExposure, Stake | None, list[Relationship]]:
+        """Exposure, its exact sum, and the edges of the paths it was taken over.
 
         A path counts from the last blocked entity on it: that entity is blocked
-        in full, so what blocked parties above it hold of it adds nothing. A hop
-        counts its largest stake on any measure the pack tests.
+        in full, so what blocked parties above it hold of it adds nothing. So the
+        paths are those from a blocked node over ownership hops into no blocked
+        node, and their products are summed by dynamic programming. A hop counts
+        its largest stake on any measure the pack tests.
         """
         if self.target in blocked:
             # The legal test has decided; exposure is a signal for targets it has not.
             return EffectiveExposure(), None, []
-        counted = [
-            path
-            for path in paths
-            if path.start in blocked
-            and not any(hop.lower in blocked for hop in path.hops)
-            and all(hop.ownership for hop in path.hops)
-        ]
-        values = []
-        for path in counted:
-            stakes = [hop.largest for hop in path.hops]
-            if all(item is not None for item in stakes):
-                values.append(stake_product([item[0] for item in stakes if item is not None]))
-        if not values:
-            return EffectiveExposure(has_unknown=bool(counted)), None, counted
-        total = stake_sum(values)
-        ranged = not all(value.is_point for value in values)
+
+        def usable(segment: _Segment) -> bool:
+            return all(hop.ownership and hop.lower not in blocked for hop in segment.hops)
+
+        starts: list[_Flow] = []
+        edges: dict[str, Relationship] = {}
+        for dag, group in self._grouped(blocked):
+            flow = {dag.target_key: _AT_TARGET}
+            for key in dag.order:
+                if key != dag.target_key:
+                    flow[key] = _combine(
+                        (factor, flow[segment.head])
+                        for segment in dag.leaving[key]
+                        if usable(segment) and flow[segment.head].reaches
+                        for factor in (_factor(segment),)
+                    )
+            keys = [dag.enter(s) for s in group]
+            starts += [flow[key] for key in keys]
+            counted = {key for key, item in flow.items() if item.reaches}
+            for segment in dag.forward(keys, lambda s, ok=counted: usable(s) and s.head in ok):
+                edges.update((hop.edge.id, hop.edge) for hop in segment.hops)
+        cited = [edges[i] for i in sorted(edges)]
+        unknown = any(item.unknown for item in starts)
+        staked = [item for item in starts if item.staked]
+        if not staked:
+            return EffectiveExposure(has_unknown=unknown), None, cited
+        total = Stake(
+            100 * sum((item.sum_low for item in staked), Fraction(0)),
+            100 * sum((item.sum_high for item in staked), Fraction(0)),
+            all(item.low_closed for item in staked),
+            all(item.high_closed for item in staked),
+        )
+        # Every path's value is a point exactly when the sums of both ends are equal.
+        ranged = total.low != total.high
         exposure = EffectiveExposure(
-            max_pct=_decimal(max(value.low for value in values)),
+            max_pct=_decimal(100 * max(item.max_low for item in staked)),
             sum_pct=_decimal(total.low),
-            has_unknown=len(values) < len(counted),
-            max_pct_high=_decimal(max(value.high for value in values), up=True) if ranged else None,
+            has_unknown=unknown,
+            max_pct_high=_decimal(100 * max(item.max_high for item in staked), up=True)
+            if ranged
+            else None,
             sum_pct_high=_decimal(total.high, up=True) if ranged else None,
         )
-        return exposure, total, counted
+        return exposure, total, cited
+
+    def _chains(self, flagged: set[str]) -> dict[str, list[Relationship]]:
+        """Flagged party -> the edges of its control chains to the target.
+
+        A path is a chain of its first party when it crosses a control link
+        before it reaches another flagged party (the hop into that party
+        included); past one, the chain is that party's. Found by propagation over
+        two states: not yet armed, armed.
+        """
+        target = self.target
+        chains: dict[str, list[Relationship]] = {}
+        for dag, group in self._grouped(flagged):
+            if not any(is_control_hop(hop) for segment in dag.segments for hop in segment.hops):
+                continue
+
+            def step(segment: _Segment) -> int | None:
+                """From the unarmed state: armed (1), still unarmed (0), or no chain (None)."""
+                for hop in segment.hops:
+                    if is_control_hop(hop):
+                        return 1
+                    if hop.lower in flagged and hop.lower != target:
+                        return None
+                return 0
+
+            moves = {id(segment): step(segment) for segment in dag.segments}
+            # Unarmed at the key, a chain still reaches the target from it.
+            can: dict[Key, bool] = {dag.target_key: False}
+            for key in dag.order:
+                if key != dag.target_key:
+                    can[key] = any(
+                        moves[id(segment)] == 1 or (moves[id(segment)] == 0 and can[segment.head])
+                        for segment in dag.leaving[key]
+                    )
+            for start in group:
+                key = dag.enter(start)
+                if not can[key]:
+                    continue
+                edges: dict[str, Relationship] = {}
+                armed: set[Key] = set()
+                todo, seen = [key], {key}
+                while todo:
+                    for segment in dag.leaving[todo.pop()]:
+                        move = moves[id(segment)]
+                        if move == 1:
+                            armed.add(segment.head)
+                        elif move != 0 or not can[segment.head]:
+                            continue
+                        elif segment.head not in seen:
+                            seen.add(segment.head)
+                            todo.append(segment.head)
+                        edges.update((hop.edge.id, hop.edge) for hop in segment.hops)
+                # Armed, every path on to the target is part of the chain.
+                for segment in dag.forward(armed):
+                    edges.update((hop.edge.id, hop.edge) for hop in segment.hops)
+                chains[start] = [edges[i] for i in sorted(edges)]
+        return chains
 
     # --- gaps ------------------------------------------------------------------------------
 
-    def _gaps(self, paths: list[_Path], blocked: set[str], by_range: set[str]) -> list[DataGap]:
-        on_path_nodes = {node_id for path in paths for node_id in path.nodes}
-        on_path_edges = {edge_id for path in paths for hop in path.hops for edge_id in hop.edge_ids}
+    def _gaps(
+        self,
+        on_path_nodes: set[str],
+        on_path_hops: dict[tuple[str, str], Hop],
+        blocked: set[str],
+        by_range: set[str],
+    ) -> list[DataGap]:
+        on_path_edges = {edge_id for hop in on_path_hops.values() for edge_id in hop.edge_ids}
         every = self.pack.gap_scope == "any"
         measures = set(self.pack.ownership_measures)
         gaps: dict[tuple, DataGap] = {}
@@ -896,11 +1292,13 @@ class _Evaluation:
                     )
         return list(gaps.values())
 
-    def _stake_coverage(self, paths: list[_Path]) -> StakeCoverage:
+    @staticmethod
+    def _stake_coverage(on_path_hops: dict[tuple[str, str], Hop]) -> StakeCoverage:
         """The ownership hops on the paths: with an exact stake, a range, or none."""
-        hops = {id(hop): hop for path in paths for hop in path.hops if hop.ownership}
         counts = {"exact": 0, "range": 0, "none": 0}
-        for hop in hops.values():
+        for hop in on_path_hops.values():
+            if not hop.ownership:
+                continue
             stakes = [stake for _, stake, _ in hop.stakes]
             if any(stake.is_point for stake in stakes):
                 counts["exact"] += 1
@@ -923,9 +1321,10 @@ class _Evaluation:
         in_p = set(possibly.why)
         by_range = {n for n, why in possibly.why.items() if why.basis == "RANGE"}
 
-        paths = self._paths(in_b | in_p)
-        exposure, exposure_sum, exposure_paths = self._exposure(paths, in_b)
-        gaps = self._gaps(paths, in_b, by_range)
+        flagged = in_b | in_p
+        on_path_nodes, on_path_hops = self._on_path(flagged)
+        exposure, exposure_sum, exposure_edges = self._exposure(in_b)
+        gaps = self._gaps(on_path_nodes, on_path_hops, in_b, by_range)
         direct = self._holding(target, in_b - {target})
 
         findings: list[ReasonFinding] = []
@@ -996,8 +1395,7 @@ class _Evaluation:
             # The sum over paths: the largest single path understates a holding
             # that is split across vehicles.
             if exposure_sum is not None and at_least(exposure_sum, pack.review_exposure_pct):
-                edges = [hop.edge for path in exposure_paths for hop in path.hops]
-                found("EFFECTIVE_EXPOSURE", stake=exposure_sum, edges=edges)
+                found("EFFECTIVE_EXPOSURE", stake=exposure_sum, edges=exposure_edges)
             if direct is not None and at_least(direct.stake, pack.near_miss_pct):
                 found("NEAR_MISS_AGGREGATE", stake=direct.stake, edges=direct.edges)
             for subject_id in sorted({gap.subject_id for gap in gaps if gap.decision_relevant}):
@@ -1007,38 +1405,30 @@ class _Evaluation:
                 if why is not None:
                     derived("OTHER_REGIME_DESIGNATION", why, cited)
             if pack.control_link_review:
-                on_path = {id(hop) for path in paths for hop in path.hops}
                 for hops in self.owners.values():
                     for hop in hops:
                         if (
                             hop.control_edges
-                            and hop.upper in in_b | in_p
-                            and id(hop) in on_path
+                            and hop.upper in flagged
+                            and on_path_hops.get((hop.upper, hop.lower)) is hop
                             and (pack.control_link_scope == "upstream" or hop.lower == target)
                         ):
                             found("CONTROL_LINK", subject_id=hop.upper, edges=hop.control_edges)
                 # A blocked party whose path to the target crosses a control link is
                 # reviewed, at either scope: a weaker match on the same party already
                 # is (a review-band gap on its path), so a stronger one must never
-                # clear the target. A path is read from the last blocked or
-                # possibly-blocked party on it; one higher up adds nothing.
-                flagged = in_b | in_p
+                # clear the target. A path is a chain of its first party when it
+                # crosses a control link before it reaches another flagged party
+                # (the hop into that party included); past one, the chain is that
+                # party's. So a party flagged later on a chain never clears it.
                 reported = {f.subject_id for f in findings if f.code == "CONTROL_LINK"}
-                chains: dict[str, dict[str, Relationship]] = defaultdict(dict)
-                for path in paths:
-                    if (
-                        path.start in flagged
-                        and not any(hop.lower in flagged for hop in path.hops[:-1])
-                        # Control the pack blocks on is applied, not reviewed.
-                        and any(not hop.ownership and hop.control_edges for hop in path.hops)
-                    ):
-                        chains[path.start].update((hop.edge.id, hop.edge) for hop in path.hops)
+                chains = self._chains(flagged)
                 for start in sorted(chains.keys() - reported):
-                    edges = [chains[start][i] for i in sorted(chains[start])]
-                    found("CONTROL_LINK", subject_id=start, edges=edges)
+                    found("CONTROL_LINK", subject_id=start, edges=chains[start])
             recommendation = "REVIEW" if findings else "CLEAR"
 
-        seeds = set(blocked_seeds) | set(review_seeds)
+        # A path is told from the designation that starts it.
+        paths, paths_total = self._evidence(set(blocked_seeds) | set(review_seeds))
         sources = {node.provenance.source for node in self.nodes.values()}
         sources.update(edge.provenance.source for edge in self.edges)
         sources.update(r.provenance.source for m in self.matches for r in m.sanction_records)
@@ -1051,8 +1441,8 @@ class _Evaluation:
             reasons=[finding.code for finding in findings],
             blocked_set=sorted(in_b),
             possibly_blocked_set=sorted(in_p),
-            # A path is told from the designation that starts it.
-            paths=[path.to_evidence() for path in paths if path.start in seeds],
+            paths=paths,
+            paths_total=paths_total,
             effective_exposure=exposure,
             data_gaps=gaps,
             aggregate_pct=aggregate if aggregate is not None else Decimal(0),
@@ -1060,7 +1450,7 @@ class _Evaluation:
             aggregate_pct_bounds=aggregate_bounds,
             findings=findings,
             derivations=[*blocked.why.values(), *possibly.why.values()],
-            stake_coverage=self._stake_coverage(paths),
+            stake_coverage=self._stake_coverage(on_path_hops),
             max_depth=self.subgraph.max_depth_up,
             nodes_checked=len(self.nodes),
             edges_checked=len(self.edges),

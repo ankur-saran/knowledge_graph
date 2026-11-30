@@ -9,6 +9,7 @@ from datetime import date
 from typing import Any
 
 from ubo_sentinel.graph.store import GraphStore, id_list
+from ubo_sentinel.models.engine_config import engine_config
 from ubo_sentinel.models.entity import Entity
 from ubo_sentinel.models.graph import EntityLink, SetGap, SubGraph
 from ubo_sentinel.models.provenance import Provenance
@@ -16,8 +17,9 @@ from ubo_sentinel.models.relationship import Relationship
 from ubo_sentinel.models.reporting_exception import ReportingException
 from ubo_sentinel.pipeline.silver import fold_provenance
 
-# How many context nodes below the target a subgraph holds at most.
-MAX_DOWN_NODES = 200
+# How many context nodes below the target a subgraph holds at most
+# (`config/engine.yaml`, `query:`, Step 23).
+MAX_DOWN_NODES = engine_config().query.max_down_nodes
 
 _PROVENANCE = ", ".join(Provenance.model_fields)
 _NODE_COLUMNS = (

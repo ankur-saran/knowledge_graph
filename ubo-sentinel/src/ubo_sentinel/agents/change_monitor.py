@@ -699,6 +699,8 @@ def evaluate_monitor(
             snapshot=curr.snapshot_set_id,
             rule_pack=request.get("rule_pack") or DEFAULT_PACK,
             max_depth=decision.max_depth,
+            # A decision as of a date is screened again on the same date (Step 22).
+            as_of=decision.as_of,
         )
         if decision.target_id and decision.target_id not in _present(
             con, curr.snapshot_set_id, [decision.target_id]

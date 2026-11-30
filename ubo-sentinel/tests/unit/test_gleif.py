@@ -2,6 +2,7 @@
 
 import csv
 import shutil
+from datetime import date
 
 import pytest
 from e2e import cli
@@ -133,7 +134,7 @@ def test_relationship_records_become_edges(con, built):
         (subject.removeprefix("lei:"), obj.removeprefix("lei:"), rel_type, basis, ultimate)
         for subject, obj, rel_type, basis, ultimate in con.execute(
             "SELECT subject_id, object_id, rel_type, basis, is_ultimate"
-            " FROM silver_relationships WHERE snapshot_set_id = ? AND pct IS NULL",
+            " FROM silver_relationships WHERE snapshot_set_id = ? AND pct IS NULL AND is_current",
             [set_id],
         ).fetchall()
     }
@@ -151,13 +152,24 @@ def test_relationship_records_become_edges(con, built):
         # The manager controls the fund: the edge runs from the end node.
         (lei("MGR"), lei("FUND"), "CONTROLS", "other", False),
     }
-    assert counts["relationships"] == len(edges)
+    # An ended relationship is kept with its period, not filtered (Step 22): GLEIF
+    # writes INACTIVE with the period's end, or the word NULL and no date.
+    ended = con.execute(
+        "SELECT subject_id, object_id, valid_from, valid_to FROM silver_relationships"
+        " WHERE snapshot_set_id = ? AND NOT is_current ORDER BY ALL",
+        [set_id],
+    ).fetchall()
+    assert ended == [
+        (f"lei:{lei('ARDV')}", f"lei:{lei('HOLD')}", date(2019, 1, 1), None),
+        (f"lei:{lei('ELS')}", f"lei:{lei('HOLD')}", date(2019, 1, 1), date(2023, 6, 30)),
+    ]
+    assert counts["relationships"] == len(edges) + len(ended)
 
 
 def test_what_is_not_an_edge_is_counted(con, built):
     _, counts = built
     assert counts["filtered"] == {
-        "gleif_rr": {"INACTIVE_RELATIONSHIP": 2, "UNSUPPORTED_REL_TYPE": 1},
+        "gleif_rr": {"UNSUPPORTED_REL_TYPE": 1},
         "gleif_repex": {"DELETED": 1},
     }
     # A parent with no LEI record in the set.

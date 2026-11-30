@@ -7,9 +7,11 @@ from fractions import Fraction
 import networkx as nx
 from conftest import PACK
 from graphs import designated, edge, graph, over_100, upward_depths
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 from oracles.engine_v3 import RuleEngine as RuleEngineV3
+from oracles.path_engine import PathLimitExceeded as OraclePathLimit
+from oracles.path_engine import RuleEngine as PathEngine
 
 from ubo_sentinel.models.graph import upper_lower
 from ubo_sentinel.models.relationship import Relationship
@@ -309,13 +311,34 @@ RANGES = [
 @given(cases(), MEASURED_PACKS)
 @settings(max_examples=400, deadline=None)
 def test_on_point_stakes_the_engine_is_the_rules_version_3_engine(case, pack):
-    """The oracle is the engine as it was before ranges (`tests/oracles/engine_v3.py`)."""
+    """The oracle is the engine as it was before ranges (`tests/oracles/engine_v3.py`).
+
+    Since RULES_VERSION 7 a control chain is its first party's when it crosses
+    control before another flagged party; the oracle read a path only from the
+    last flagged party. That rule only adds CONTROL_LINK findings, or edges to one.
+    """
     subgraph, matches = case
     now = RuleEngine(pack).evaluate(subgraph, matches)
     then = RuleEngineV3(pack).evaluate(subgraph, matches)
-    assert now.recommendation == then.recommendation
-    assert now.reasons == then.reasons
-    assert now.findings == then.findings
+
+    def chains(result):
+        """Subject -> the edges its CONTROL_LINK findings cite (one per hop, or a chain)."""
+        found = defaultdict(set)
+        for f in result.findings:
+            if f.code == "CONTROL_LINK":
+                found[f.subject_id] |= set(f.edge_ids)
+        return found
+
+    ours, theirs = chains(now), chains(then)
+    assert all(edges <= ours[subject] for subject, edges in theirs.items())
+    others = [f for f in now.findings if f.code != "CONTROL_LINK"]
+    assert others == [f for f in then.findings if f.code != "CONTROL_LINK"]
+    if ours.keys() == theirs.keys():
+        assert now.recommendation == then.recommendation
+        assert now.reasons == then.reasons
+    else:
+        assert (then.recommendation, now.recommendation) in {("CLEAR", "REVIEW"), ("REVIEW",) * 2}
+        assert set(now.reasons) - set(then.reasons) <= {"CONTROL_LINK"}
     assert (now.blocked_set, now.possibly_blocked_set) == (
         then.blocked_set,
         then.possibly_blocked_set,
@@ -457,3 +480,88 @@ def test_control_that_blocks_only_adds_to_the_sets(case, pack):
     assert flagged >= set(linked.blocked_set) | set(linked.possibly_blocked_set)
     if linked.recommendation == "ESCALATE":
         assert result.recommendation == "ESCALATE"
+
+
+# --- Step 23: no path enumerated outside a cycle ------------------------------------------
+
+
+def _same_as_the_enumerating_engine(subgraph, matches, pack):
+    """The engine and the one that enumerates every simple path (`tests/oracles/
+    path_engine.py`) agree wherever the oracle stays within `max_paths`."""
+    try:
+        then = PathEngine(pack).evaluate(subgraph, matches)
+    except OraclePathLimit:
+        assume(False)
+    now = RuleEngine(pack).evaluate(subgraph, matches)
+    assert now.recommendation == then.recommendation
+    assert now.reasons == then.reasons
+    assert (now.blocked_set, now.possibly_blocked_set) == (
+        then.blocked_set,
+        then.possibly_blocked_set,
+    )
+    assert now.data_gaps == then.data_gaps
+    assert now.effective_exposure == then.effective_exposure
+    assert now.findings == then.findings
+    assert now.derivations == then.derivations
+    assert now.stake_coverage == then.stake_coverage
+    # Every path the oracle tells, counted; the shortest shown, each one of the oracle's.
+    assert now.paths_total == len(then.paths)
+    assert set(map(str, now.paths)) <= set(map(str, then.paths))
+    starts = {path.node_ids[0] for path in then.paths}
+    for start in starts:
+        theirs = [p for p in then.paths if p.node_ids[0] == start]
+        ours = [p for p in now.paths if p.node_ids[0] == start]
+        assert len(ours) == min(len(theirs), pack.max_evidence_paths)
+        shortest = sorted(theirs, key=lambda p: (len(p.node_ids), p.node_ids))
+        assert sorted(map(str, ours)) == sorted(map(str, shortest[: len(ours)]))
+
+
+@given(cases(), REGIME_PACKS, st.integers(min_value=1, max_value=3))
+@settings(max_examples=500, deadline=None)
+def test_counting_paths_gives_what_enumerating_them_gave(case, pack, shown):
+    """Random graphs with cycles, parallel edges and ultimate-parent shortcuts."""
+    subgraph, matches = case
+    pack = RulePack.model_validate({**pack.model_dump(), "max_evidence_paths": shown})
+    _same_as_the_enumerating_engine(subgraph, matches, pack)
+
+
+@given(ranged_cases(), MEASURED_PACKS)
+@settings(max_examples=300, deadline=None)
+def test_counting_paths_gives_what_enumerating_them_gave_on_ranges(case, pack):
+    subgraph, matches = case
+    _same_as_the_enumerating_engine(subgraph, matches, pack)
+
+
+@st.composite
+def cyclic_cases(draw):
+    """Dense graphs over few nodes: most have a cycle, many several."""
+    nodes = NODES[:5]
+    keys = draw(
+        st.lists(
+            st.tuples(st.sampled_from(nodes), st.sampled_from(nodes)).filter(
+                lambda key: key[0] != key[1]
+            ),
+            unique=True,
+            min_size=6,
+            max_size=16,
+        )
+    )
+    edges = [
+        edge(u, v, draw(st.sampled_from(PERCENTAGES)), draw(st.sampled_from(["OWNS", "CONTROLS"])))
+        for u, v in keys
+    ]
+    edges = [e if e.rel_type == "OWNS" else edge(*upper_lower(e), rel="CONTROLS") for e in edges]
+    subgraph = subgraph_of(list({item.id: item for item in edges}.values()))
+    listed = draw(st.lists(st.sampled_from(sorted(subgraph.depth_up)), unique=True, max_size=3))
+    matches = [
+        designated(node) if draw(st.booleans()) else designated(node, by="L", confidence=0.88)
+        for node in listed
+    ]
+    return subgraph, matches
+
+
+@given(cyclic_cases(), REGIME_PACKS)
+@settings(max_examples=400, deadline=None)
+def test_counting_paths_gives_what_enumerating_them_gave_on_cycles(case, pack):
+    subgraph, matches = case
+    _same_as_the_enumerating_engine(subgraph, matches, pack)

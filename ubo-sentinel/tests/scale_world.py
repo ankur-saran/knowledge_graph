@@ -21,6 +21,13 @@ no country), every tenth of them designated by OFAC, and, by group number:
   by OFAC, with no country: a name link, never a merge, and never a block.
 
 The other groups touch no list.
+
+A dense group of the list's own companies (Step 23), with no LEI: a target held
+0.2 % by each of 500 companies; each of those held 20 % by five of 500 more, and
+those by five of the next 500 at 20 %; each of those held 9 % by five of a fourth
+500, which a designated root holds in full. The root and the fourth layer are
+blocked; the third is 45 % blocked-held and is not. From the root there are
+500 × 5 × 5 × 5 = 62 500 paths to the target, and the exposure over them is 45 %.
 """
 
 import hashlib
@@ -38,6 +45,50 @@ _WORDS = ["Northern", "Atlas", "Velling", "Orchid", "Granite", "Harbour", "Summi
 _TAILS = ["Holdings", "Trading", "Industries", "Partners", "Logistics", "Capital"]
 _LIST_WORDS = ["Zarovsk", "Kemtrel", "Ublinar", "Ostravo", "Pyrenko", "Quellan", "Drovask"]
 _PUBLISHED = "2026-10-01T00:00:00"
+
+# The dense group: layers of companies above its target, each holder's stake in a
+# company of the layer below.
+DENSE_LAYER = 500
+DENSE_HOLDERS = 5
+DENSE_STAKES = {1: "0.2", 2: "20", 3: "20", 4: "9"}
+DENSE_TARGET = "NK-zdTarget"
+DENSE_ROOT = "NK-zdRoot"
+DENSE_ENTITIES = 4 * DENSE_LAYER + 2
+DENSE_EDGES = DENSE_LAYER + 3 * DENSE_LAYER * DENSE_HOLDERS + DENSE_LAYER
+DENSE_PATHS = DENSE_LAYER * DENSE_HOLDERS**3
+_DENSE_WORDS = ["Zyrbel", "Quontage", "Vellumar", "Ostrevin", "Pashkerd"]
+
+
+def _dense_name(layer: int, i: int) -> str:
+    words = " ".join(_DENSE_WORDS[(i // 5**k) % 5] for k in range(4))
+    return f"{words} Combine {layer} {i}"
+
+
+def _dense_records():
+    def company(entity_id: str, caption: str, **more) -> dict:
+        return _ftm(entity_id, "Company", caption, {"name": [caption], **more}, ["us_ofac_sdn"])
+
+    def owns(owner: str, asset: str, pct: str) -> dict:
+        props = {"owner": [owner], "asset": [asset], "percentage": [pct]}
+        return _ftm(f"{owner}-{asset}", "Ownership", "Ownership", props, ["us_ofac_sdn"])
+
+    def node(layer: int, i: int) -> str:
+        return DENSE_TARGET if layer == 0 else f"NK-zd{layer}x{i}"
+
+    yield company(DENSE_TARGET, "Zyrbel Dense Target Combine")
+    yield company(DENSE_ROOT, "Pashkerd Dense Root Combine", topics=["sanction"])
+    yield _sanction(DENSE_ROOT, "us_ofac_sdn")
+    for layer in range(1, 5):
+        for i in range(DENSE_LAYER):
+            yield company(node(layer, i), _dense_name(layer, i))
+    for i in range(DENSE_LAYER):
+        yield owns(node(1, i), DENSE_TARGET, DENSE_STAKES[1])
+        yield owns(DENSE_ROOT, node(4, i), "100")
+    for layer in range(2, 5):
+        for i in range(DENSE_LAYER):
+            for j in range(DENSE_HOLDERS):
+                holder = node(layer, (i + j * 97) % DENSE_LAYER)
+                yield owns(holder, node(layer - 1, i), DENSE_STAKES[layer])
 
 
 def lei(i: int) -> str:
@@ -179,6 +230,7 @@ def _list_records(groups: int, list_names: int):
             props = {"name": [name(twin)], "topics": ["sanction"]}
             yield _ftm(f"NK-zt{g}", "Company", name(twin), props, ["us_ofac_sdn"])
             yield _sanction(f"NK-zt{g}", "us_ofac_sdn")
+    yield from _dense_records()
 
 
 def _sha256(path: Path) -> str:

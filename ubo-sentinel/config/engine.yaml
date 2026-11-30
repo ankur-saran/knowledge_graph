@@ -1,0 +1,33 @@
+# The engine constants that can change a decision (Step 23).
+#
+# Its hash, `engine_config_hash`, is part of every decision_id and is recorded in
+# the RECOMMENDED event; replay refuses a decision made under other values
+# (NOT_REPLAYABLE). No environment variable overrides a value: another file is
+# chosen only by its path (UBO_ENGINE_CONFIG), and the hash shows which.
+
+# Read when a query is screened.
+query:
+  # Lowest name score a query's candidate may have. A person chooses among the
+  # candidates, so it is below the link floor.
+  resolve_floor: 0.75
+  # The candidates one query's name blocks may bring in before the rarest are kept.
+  candidate_cap: 5000
+  # The nodes below the target a screen reads as context.
+  max_down_nodes: 200
+  # Simple paths are enumerated only inside a cycle (a strongly connected
+  # component of more than one node); the search gives up after this many steps
+  # for each path the rule pack's `max_paths` allows.
+  component_steps_per_path: 100
+
+# Read when Silver and Gold are built. `silver_builds` records this section's
+# hash, so a set built under other values is refused, not reused.
+build:
+  # Lowest name score stored as a link; a rule pack's review_band_low may not be below it.
+  link_floor: 0.85
+  # A name tries its blocks from the rarest, and stops before its candidates pass this.
+  link_candidate_cap: 500
+  # A block holding more names than this is never tried.
+  link_block_max: 20000
+  # Names are blocked under the first letters of each word: Silver's links, Gold's
+  # name blocks and the resolver's lookups all read this one value.
+  block_prefix_length: 4

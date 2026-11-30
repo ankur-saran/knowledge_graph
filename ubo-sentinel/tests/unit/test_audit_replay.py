@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 from e2e import cli as run
@@ -110,17 +111,29 @@ def test_a_decision_made_by_other_code_is_not_replayable_here(screened, replay, 
         patch.setattr(pack_module, "RULES_VERSION", 99)
         report = replay(outcome)
         assert report.verdict == "NOT_REPLAYABLE" and "rule engine has changed" in report.detail
+    # Another engine configuration (Step 23): its hash is the decision's no longer.
+    config = replay_module.engine_config()
+    other = config.model_copy(
+        update={"query": config.query.model_copy(update={"resolve_floor": 0.7})}
+    )
+    assert other.engine_config_hash != config.engine_config_hash
+    assert outcome.decision.engine_config_hash == config.engine_config_hash
+    with monkeypatch.context() as patch:
+        patch.setattr(replay_module, "engine_config", lambda: other)
+        report = replay(outcome)
+        assert report.verdict == "NOT_REPLAYABLE" and "engine configuration" in report.detail
     assert replay(outcome).identical
 
 
 def test_the_recorded_pack_is_replayed_and_not_the_file(screened, replay, con, ontology, log):
     """A decision made with another pack replays with that pack's values."""
-    pack = pack_module.load_rule_pack(pack_module.pack_path("ofac")).model_copy(
-        update={"max_paths": 1}
-    )
+    shipped = pack_module.load_rule_pack(pack_module.pack_path("ofac"))
+    # Under a 100 % test the two 30 % holders block nothing.
+    pack = shipped.model_copy(update={"ownership_threshold_pct": Decimal("100")})
     supervisor = Supervisor(ontology, log, now=lambda: NOW)
     outcome = supervisor.run(ScreenRequest(query=ESCALATE, snapshot="fixtures"), con, pack)
-    assert outcome.decision.reasons == ["EVIDENCE_LIMIT_EXCEEDED"]
+    assert outcome.decision.recommendation != "ESCALATE"
+    assert outcome.decision.rule_pack_hash != shipped.rule_pack_hash
     assert replay(outcome).identical
 
 

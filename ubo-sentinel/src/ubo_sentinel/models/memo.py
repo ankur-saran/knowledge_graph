@@ -299,7 +299,10 @@ class Memo(_Model):
     entities: list[MemoEntity] = []
     edges: list[MemoEdge] = []
     claims: list[Claim] = []
+    # The shortest evidence paths from each designation (the pack's
+    # `max_evidence_paths`), and how many paths there are in all (Step 23).
     paths: list[EvidencePath] = []
+    paths_total: int = Field(default=0, ge=0)
     matches: list[MemoMatch] = []
     coverage: Coverage
     what_if: WhatIf | None = None
@@ -433,6 +436,8 @@ class DecisionView(_Model):
     max_depth: int
     # The date the screen read the graph as of (Step 22).
     as_of: date | None = None
+    # The engine configuration's hash (Step 23).
+    engine_config_hash: str | None = None
     created_at: UtcDatetime
     reviewed_by: str | None = None
     review_reason: str | None = None

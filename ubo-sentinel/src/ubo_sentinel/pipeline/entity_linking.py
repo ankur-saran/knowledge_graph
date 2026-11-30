@@ -7,6 +7,12 @@ designation reaches the linked entity at that confidence.
 
 from collections.abc import Iterable
 
+from ubo_sentinel.models.engine_config import engine_config
+
+# The values are in `config/engine.yaml` under `build:` (Step 23); these names
+# are what the code reads.
+_BUILD = engine_config().build
+
 # Lowest name score that is stored as a link. Silver is built per snapshot set,
 # not per rule pack, so it stores links and the rule engine classifies them; a
 # rule pack's `review_band_low` may not be below this. A link carries a
@@ -15,10 +21,10 @@ from collections.abc import Iterable
 # link below 0.85 was two unrelated names sharing one word ("king kong" and
 # "hong kong"). Query resolution, whose candidates a person chooses among, has
 # its own lower floor (`RESOLVE_FLOOR`).
-LINK_FLOOR = 0.85
+LINK_FLOOR = _BUILD.link_floor
 
 # Names are compared only when they share the first letters of some word.
-BLOCK_PREFIX_LENGTH = 4
+BLOCK_PREFIX_LENGTH = _BUILD.block_prefix_length
 
 # Linking is driven from the names of entities without an LEI (two entities with
 # an LEI are never linked). Each such name tries its blocks from the rarest, and
@@ -27,8 +33,8 @@ BLOCK_PREFIX_LENGTH = 4
 # registry a block such as "hold" or "trad" holds 10^5 names: comparing every
 # pair in it is what would not finish. A true match shares the name's rarest
 # word, so the rarest blocks are where it is. What is not tried is counted.
-LINK_CANDIDATE_CAP = 500
-LINK_BLOCK_MAX = 20_000
+LINK_CANDIDATE_CAP = _BUILD.link_candidate_cap
+LINK_BLOCK_MAX = _BUILD.link_block_max
 
 KEY_LEI = "LEI"
 KEY_REGISTRATION = "REGISTRATION"

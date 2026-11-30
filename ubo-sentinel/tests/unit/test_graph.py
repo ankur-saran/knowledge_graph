@@ -239,8 +239,9 @@ def test_the_allow_list_is_the_modules_public_functions(store):
         and not name.startswith("_")
     } - {"query"}
     assert set(queries.QUERIES) == public == set(queries.__all__) - {"QUERIES"}
-    # Step 5's eight, `get_decision_by_id` (7.8), `get_affected_by` (12) and Step 14's five.
-    assert len(public) == 15
+    # Step 5's eight, `get_decision_by_id` (7.8), `get_affected_by` (12), Step 14's five
+    # and `get_missing_source_records` (Step 23).
+    assert len(public) == 16
     # No query takes a snapshot set: the store fixes it.
     for spec in queries.QUERIES.values():
         assert "snapshot_set_id" not in spec.signature.parameters
@@ -352,6 +353,13 @@ def test_a_citation_leads_to_the_published_record(store, entities):
     assert queries.get_source_record(store, missing) is None
     elsewhere = entity.provenance.model_copy(update={"snapshot_id": "0000000000000000"})
     assert queries.get_source_record(store, elsewhere) is None
+
+    # Many at once (Step 23): the ones that name no record, each once, in order.
+    cited = [entity.provenance, edge.provenance, missing, elsewhere, missing]
+    assert queries.get_missing_source_records(store, cited) == sorted(
+        [missing, elsewhere], key=lambda p: p.sort_key()
+    )
+    assert queries.get_missing_source_records(store, []) == []
 
 
 def test_two_stores_read_two_sets(con, graph_t0, ontology, gold):

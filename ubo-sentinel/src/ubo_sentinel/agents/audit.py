@@ -14,6 +14,7 @@ from ubo_sentinel.agents.traversal import screen_depth
 from ubo_sentinel.audit.log import decision_of
 from ubo_sentinel.models.canonical import sha256_hex
 from ubo_sentinel.models.decision import Decision, Recommendation, compute_decision_id
+from ubo_sentinel.models.engine_config import engine_config
 
 SEVERITY: dict[Recommendation, int] = {"CLEAR": 0, "REVIEW": 1, "ESCALATE": 2}
 
@@ -43,6 +44,7 @@ def decision_id_of(state: PipelineState, ctx: ScreenContext) -> str:
         PIPELINE_VERSION,
         state.request.identifiers(),
         state.request.as_of,
+        engine_config().engine_config_hash,
     )
 
 
@@ -77,6 +79,7 @@ def assemble(state: PipelineState, ctx: ScreenContext) -> Decision:
         graph_digest=ctx.store.gold_digest,
         max_depth=screen_depth(state, ctx),
         as_of=state.request.as_of,
+        engine_config_hash=engine_config().engine_config_hash,
         created_at=ctx.now(),
     )
 
@@ -113,6 +116,8 @@ class AuditAgent(BaseAgent):
             # Everything replay needs that the decision does not hold: the pack's
             # values (its file may change), and how the query became the target.
             "rule_pack": ctx.pack.model_dump(mode="json"),
+            # The engine configuration's values (Step 23); its hash is in the decision.
+            "engine_config": engine_config().model_dump(mode="json"),
             "request": state.request.model_dump(mode="json"),
             "resolution": state.resolution.model_dump(mode="json"),
             # What the screen read, as digests: replay compares the database with
