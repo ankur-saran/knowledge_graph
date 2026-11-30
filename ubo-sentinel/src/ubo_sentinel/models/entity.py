@@ -20,6 +20,8 @@ def imo_number(text: str) -> str | None:
     """The seven digits of an IMO number as written (`IMO 9123456`, `9123456`), or None."""
     found = _IMO.match(text)
     return found[2] if found else None
+
+
 # The legal status of the entity: does it exist?
 EntityStatus = Literal["ACTIVE", "INACTIVE", "UNKNOWN"]
 # The status of its LEI record (GLEIF's registration status): is what the

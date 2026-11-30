@@ -675,7 +675,7 @@
     the company (100 %) and then the vessel (60 %), so it is derived-blocked at both levels.
 
 - id: SCEN-33
-  query: Pellbrook Orchard Holdings Ltd
+  query: Pellbrook Cider Presses Ltd
   target_id: lei:FXS33TARGET000000000
   expected_recommendation: ESCALATE
   expected_reasons:

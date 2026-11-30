@@ -58,14 +58,16 @@ def test_the_report_counts_what_the_sources_held(con, ontology):
         "gleif_l1_addresses": 20,
         "gleif_repex": 10,
         "gleif_rr": 13,
-        # A relative of a designated person, and a family and an associate record (Step 20).
+        # A relative of a designated person, and a family and an associate record (Step 20);
+        # an aircraft and a security, and two holdings that name the vessel (Step 21).
         "os_addresses": 16,
-        "os_entities": 17,
-        "os_relationships": 10,
+        "os_entities": 19,
+        "os_relationships": 12,
         "os_sanctions": 9,
     }
     assert report["family"] == "real"
-    assert (report["designations"], report["active_designations"]) == (9, 7)
+    # The vessel's designation reaches it, now that it is an entity (Step 21).
+    assert (report["designations"], report["active_designations"]) == (9, 8)
     # The target with no designation record, counted from Bronze.
     assert report["targets_without_designation"] == 1
     # Orvasko LLC and its OFAC record join by LEI; Sarvanta and Mirovane by name.
@@ -86,7 +88,8 @@ def test_the_report_counts_stakes_by_source_and_psc_statements(con, ontology):
     report = quality_report(con, build(con, ontology))
     # Companies House states every stake as a band; OpenSanctions as a figure, a range or not.
     assert report["stake_coverage"]["companies_house"] == {"point": 0, "range": 9, "none": 0}
-    assert report["stake_coverage"]["opensanctions"] == {"point": 3, "range": 1, "none": 2}
+    # With a holding of the vessel and the owners the vessel and the aircraft state (Step 21).
+    assert report["stake_coverage"]["opensanctions"] == {"point": 4, "range": 1, "none": 4}
     # Statements in force by kind, the super-secure PSC with them; a ceased one is not.
     assert report["psc_statements"] == {
         "no-individual-or-entity-with-signficant-control": 1,
@@ -95,7 +98,8 @@ def test_the_report_counts_stakes_by_source_and_psc_statements(con, ontology):
         "steps-to-find-psc-not-yet-completed": 1,
         "super-secure-person-with-significant-control": 1,
     }
-    assert report["noted"] == {"ch_psc": {"TRUST_OR_FIRM": 3}}
+    # A stake held as trustee has its own basis (Step 21); a control right so held is noted.
+    assert report["noted"] == {"ch_psc": {"TRUST_OR_FIRM_CONTROL": 1}}
     assert report["filtered"]["ch_psc"] == {
         "CEASED": 2,
         "NO_ENDS": 1,
@@ -159,7 +163,7 @@ def test_a_set_whose_designations_fell_is_refused_until_accepted(con, ontology, 
     assert refused.compared_with == first.snapshot_set_id
     assert refused.shrunk == ["active_designations"] and not refused.accepted
     change = refused.report["changes"]["active_designations"]
-    assert change["previous"] == 7 and change["current"] < 7 and change["change"] < -0.2
+    assert change["previous"] == 8 and change["current"] < 8 and change["change"] < -0.2
     # `latest` moved; `real` did not.
     assert resolve_set(con, ALIAS_LATEST).snapshot_set_id == later.snapshot_set_id
     assert resolve_set(con, ALIAS_REAL).snapshot_set_id == first.snapshot_set_id

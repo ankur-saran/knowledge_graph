@@ -70,8 +70,9 @@ def test_list_records_become_entities(con, built):
     assert {found[f"{OS}{n}"][5] for n in ("Mirovane", "Kestovar", "PortAuthority")} == {
         "LegalEntity"
     }
-    # A vessel is in Bronze, not in the graph.
-    assert f"{OS}Vessel" not in found
+    # A vessel and an aircraft are assets in the graph (Step 21); a security is not in it.
+    assert (found[f"{OS}Vessel"][5], found[f"{OS}Aircraft"][5]) == ("Vessel", "Aircraft")
+    assert f"{OS}Security" not in found
     assert counts["filtered"]["os_entities"] == {"UNSUPPORTED_SCHEMA": 1}
 
 
@@ -158,8 +159,9 @@ def test_designations(con, built):
     assert found["os-fx-kestovar-uk"][4] is True
     # A listing date, else a start date.
     assert found["os-fx-miro-sdn"][2] == date(2025, 5, 2)
-    # The designated vessel is not in the graph.
-    assert counts["rejects"]["UNRESOLVED_REF"] >= 1
+    # The designated vessel is an entity, so its designation reaches it (Step 21).
+    assert found["os-fx-vessel-sdn"][0] == f"{OS}Vessel"
+    assert "UNRESOLVED_REF" not in counts["rejects"]
     assert counts["designations"] == 9
 
 
@@ -196,6 +198,60 @@ def test_links(con, built):
     assert counts["filtered"]["os_relationships"] == {"NO_ENDS": 1, "UNSUPPORTED_REL_TYPE": 1}
     # "majority" is a share in words; an Ownership that states none is not counted.
     assert counts["unreadable"]["pct"] == 1
+
+
+def test_vessels_and_aircraft_are_assets_named_by_their_registration(con, built):
+    """Step 21: a vessel's IMO number is its registration number under IMO, an aircraft's
+    mark one under its country's authority; the owner and operator they state are edges,
+    and a record that names an asset as an owner is rejected."""
+    set_id, counts = built
+    found = {
+        row[0]: row[1:]
+        for row in rows(
+            con,
+            "SELECT id, registration_authority_id, registration_number, jurisdiction, legal_name"
+            " FROM silver_entities WHERE snapshot_set_id = ? AND entity_type IN (?, ?)",
+            set_id,
+            "Vessel",
+            "Aircraft",
+        )
+    }
+    assert found == {
+        f"{OS}Vessel": ("IMO", "9000001", "PA", "NORTHGATE STAR"),
+        f"{OS}Aircraft": ("AIRCRAFT_AE", "A6-FXR", "AE", "A6-FXR"),
+    }
+    edges = {
+        (subject, obj): (rel_type, pct, basis, source_record_id)
+        for subject, obj, rel_type, pct, basis, source_record_id in rows(
+            con,
+            "SELECT subject_id, object_id, rel_type, pct, basis, source_record_id"
+            " FROM silver_relationships WHERE snapshot_set_id = ? AND object_id IN (?, ?)",
+            set_id,
+            f"{OS}Vessel",
+            f"{OS}Aircraft",
+        )
+    }
+    assert edges == {
+        # The owner a vessel states: presumed, no stake (a NULL_PCT_EDGE gap).
+        (f"{OS}Northgate", f"{OS}Vessel"): ("OWNS", None, "shareholding", "NK-fxVessel"),
+        (f"{OS}Sarvanta", f"{OS}Vessel"): ("CONTROLS", None, "other", "NK-fxVessel"),
+        (f"{OS}Sarvanta", f"{OS}Aircraft"): ("OWNS", None, "shareholding", "NK-fxAircraft"),
+        # An Ownership whose asset is the vessel now has both ends.
+        ("lei:FXRORV00000000000000", f"{OS}Vessel"): (
+            "OWNS",
+            Decimal("100"),
+            "shareholding",
+            "NK-fxOwn7",
+        ),
+    }
+    # The vessel owns nothing: the record that says it does is rejected.
+    assert counts["rejects"] == {"ASSET_AS_OWNER": 1}
+    detail = rows(
+        con,
+        "SELECT source_record_id, detail FROM silver_rejects WHERE snapshot_set_id = ?",
+        set_id,
+    )
+    assert detail == [("NK-fxOwn8", "Vessel OWNS LegalEntity")]
 
 
 def test_family_and_associates_are_relations_in_id_order(con, built):

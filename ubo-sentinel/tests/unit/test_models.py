@@ -23,6 +23,7 @@ from ubo_sentinel.models import (
     sha256_hex,
 )
 from ubo_sentinel.models.canonical import short_id
+from ubo_sentinel.models.entity import ASSET_TYPES, imo_number
 from ubo_sentinel.models.fixture_rows import RelationshipRow
 
 SNAPSHOT_IDS = {"fixtures": "abc123def456"}
@@ -229,6 +230,43 @@ def test_entity_status_and_type_are_closed_sets():
         make_entity(status="DORMANT")
     with pytest.raises(ValidationError):
         make_entity(entity_type="Trust")
+
+
+def test_a_vessel_and_an_aircraft_are_entity_types_and_assets():
+    """Step 21."""
+    assert make_entity(entity_type="Vessel").entity_type == "Vessel"
+    assert make_entity(entity_type="Aircraft").entity_type == "Aircraft"
+    assert ASSET_TYPES == {"Vessel", "Aircraft"}
+
+
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [("9000032", "9000032"), ("IMO9000032", "9000032"), (" imo 9000032 ", "9000032"),
+     ("900003", None), ("IMO 90000321", None), ("9000O32", None), ("", None)],
+)  # fmt: skip
+def test_an_imo_number_is_its_seven_digits(written, read):
+    assert imo_number(written) == read
+
+
+def test_a_stake_may_be_held_as_trustee_or_as_a_firm_member():
+    """Step 21: an OWNS basis, never a CONTROLS one in a fixture row."""
+    assert make_relationship(basis="as_trustee").basis == "as_trustee"
+    assert make_relationship(basis="as_firm_member").basis == "as_firm_member"
+    row = {
+        "source": "fx_registry",
+        "source_record_id": "r1",
+        "as_of": "2026-09-01",
+        "confidence": "1.0",
+        "subject_ref": "fx_list:a",
+        "object_ref": "fx_registry:b",
+        "rel_type": "OWNS",
+        "pct": "60",
+        "basis": "as_trustee",
+        "is_ultimate": "false",
+    }
+    assert RelationshipRow.model_validate(row).basis == "as_trustee"
+    with pytest.raises(ValidationError, match="does not fit CONTROLS"):
+        RelationshipRow.model_validate(row | {"rel_type": "CONTROLS", "pct": None})
 
 
 def test_entity_id_prefers_lei():

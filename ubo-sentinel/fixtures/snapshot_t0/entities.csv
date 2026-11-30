@@ -117,6 +117,6 @@ fx_registry,s31-owner,2026-09-01,1.0,,,,Osvald Trennemark,,GB,UNKNOWN,,Person,19
 fx_list,s31-listed,2026-09-15,1.0,,,,OSVALD TRENNEMARK,,GB,UNKNOWN,,Person,1958,GB
 fx_registry,s32-vessel,2026-09-01,1.0,,IMO,9000032,Marravel Dawn,,PA,ACTIVE,,Vessel,,
 fx_registry,s32-owner,2026-09-01,1.0,FXS32OWNER0000000000,RA-FX-PA,32-OWNER,Tessaline Bulk Shipping Ltd,,PA,ACTIVE,ISSUED,LegalEntity,,
-fx_list,s32-listed,2026-09-15,1.0,,,,Ombrecht Seaways Holding,,PA,UNKNOWN,,LegalEntity,,
-fx_registry,s33-target,2026-09-01,1.0,FXS33TARGET000000000,RA-FX-GB,33-TARGET,Pellbrook Orchard Holdings Ltd,,GB,ACTIVE,ISSUED,LegalEntity,,
+fx_list,s32-listed,2026-09-15,1.0,,,,Ombrecht Seaways S.A.,,PA,UNKNOWN,,LegalEntity,,
+fx_registry,s33-target,2026-09-01,1.0,FXS33TARGET000000000,RA-FX-GB,33-TARGET,Pellbrook Cider Presses Ltd,,GB,ACTIVE,ISSUED,LegalEntity,,
 fx_list,s33-trustee,2026-09-15,1.0,,,,Hedvig Sarrowmont,,GB,UNKNOWN,,Person,,

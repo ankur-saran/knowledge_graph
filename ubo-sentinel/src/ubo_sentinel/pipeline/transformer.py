@@ -581,7 +581,9 @@ def _write_relationships(
     swap = "(r.rel_type = 'RELATED_TO' AND o.entity_id < s.entity_id)"
     # The upper end of an edge: the owner, the controller, or the parent (the object
     # of a CONSOLIDATED_BY edge). An asset there is never an edge of the graph.
-    upper_type = "CASE WHEN r.rel_type = 'CONSOLIDATED_BY' THEN oe.entity_type ELSE se.entity_type END"
+    upper_type = (
+        "CASE WHEN r.rel_type = 'CONSOLIDATED_BY' THEN oe.entity_type ELSE se.entity_type END"
+    )
     assets = ", ".join(repr(label) for label in sorted(ontology.asset_labels)) or "NULL"
     con.execute(
         f"""

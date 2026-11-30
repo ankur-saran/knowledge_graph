@@ -8,8 +8,12 @@ The machine-readable source is [ontology/ontology.yaml](ontology/ontology.yaml).
 |---|---|
 | `LegalEntity` | A company, holding, fund or other legal person |
 | `Person` | A natural person (an owner, controller or designated individual) |
+| `Vessel` | A ship (Step 21): an asset, owned or controlled, never an owner or a controller |
+| `Aircraft` | An aircraft (Step 21): an asset, as a vessel is |
 
-Both labels have the same properties: `id`, `lei`, `registration_authority_id`, `registration_number`, `legal_name`, `aliases`, `jurisdiction`, `status`, `lei_status`, `entity_type`, `birth_dates`, `nationalities`, `repex_reason`.
+`Vessel` and `Aircraft` are the `asset_labels`: no edge type may name one as its subject, and Silver rejects a record whose owner, controller or parent is one (`ASSET_AS_OWNER`). A vessel's IMO number is its `registration_number` under the authority `IMO` (seven digits, without the `IMO` prefix); an aircraft's registration mark is one under `AIRCRAFT_<country>`. Records of one asset merge on that pair, as records of a company do on their registry's. An asset is not masked.
+
+Every label has the same properties: `id`, `lei`, `registration_authority_id`, `registration_number`, `legal_name`, `aliases`, `jurisdiction`, `status`, `lei_status`, `entity_type`, `birth_dates`, `nationalities`, `repex_reason`.
 
 - `id` is `lei:<LEI>` when the entity has an LEI, otherwise `<source>:<source_record_id>`.
 - `status` is the entity's legal status: `ACTIVE`, `INACTIVE` or `UNKNOWN`, kept as the source published it.
@@ -31,14 +35,14 @@ Every edge runs subject → object.
 
 | Edge type | Subject → object | Subject may be | Object may be |
 |---|---|---|---|
-| `OWNS` | owner → asset | `LegalEntity`, `Person` | `LegalEntity` |
+| `OWNS` | owner → asset | `LegalEntity`, `Person` | `LegalEntity`, `Vessel`, `Aircraft` |
 | `CONSOLIDATED_BY` | child → parent | `LegalEntity` | `LegalEntity` |
-| `CONTROLS` | controller → controlled | `LegalEntity`, `Person` | `LegalEntity` |
+| `CONTROLS` | controller → controlled | `LegalEntity`, `Person` | `LegalEntity`, `Vessel`, `Aircraft` |
 
 Properties: `id`, `subject_id`, `object_id`, `rel_type`, `pct`, `basis`, `is_ultimate`.
 
 - `pct` is a decimal percentage, greater than 0 and at most 100, kept to 4 decimal places. It is empty when the source gives no percentage; an empty `pct` is a data gap, never zero. A share a list writes as text is read on the cautious side, since it is compared with a threshold from below: `50`, `50%`, `50.0` and `12,5` as written, a range (`25-50`) at its upper bound, `<10` or `>50` at the bound it states; anything else (`majority`) is empty, and Silver counts it (`counts.unreadable.pct`).
-- `basis` is one of `shareholding`, `accounting_consolidation`, `directorship`, `other`.
+- `basis` is one of `shareholding`, `as_trustee`, `as_firm_member`, `accounting_consolidation`, `directorship`, `board_appointment`, `significant_influence`, `other`, `family`, `associate`. An `OWNS` edge is `shareholding`, `as_trustee` or `as_firm_member` (Step 21: a stake held as a trustee or as a member of a firm, counted as the holder's own; one held as trustee is a `TRUST_HOLDING` gap, since whom it is held for is not known).
 - There is one edge per subject, object, relation and `is_ultimate`. When several records report it, the newest record that gives a percentage decides it, and `supporting_records` lists them all.
 - Gold stores each edge's `upper_id` (owner, parent or controller) and `lower_id`. Only `pipeline/gold.py` and code under `graph/` reason about raw edge direction. Everything else asks for "owners or controllers of X".
 
@@ -79,4 +83,4 @@ Each role also has a list of CLI commands it may run. Each build step adds the c
 
 ## What the loader rejects
 
-A missing or extra role, node label or edge type; an unknown key at any level; an edge type without both ends or without endpoint labels; a provenance field list that differs from the five above; a masked field that is not a property of its label; decision rights on a role other than `reviewer`.
+A missing or extra role, node label or edge type; `asset_labels` other than `Vessel` and `Aircraft`, or an edge type whose subject may be one; an unknown key at any level; an edge type without both ends or without endpoint labels; a provenance field list that differs from the five above; a masked field that is not a property of its label; decision rights on a role other than `reviewer`.

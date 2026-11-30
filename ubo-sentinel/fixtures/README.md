@@ -4,7 +4,7 @@ Synthetic data for the offline demo and the tests. **Every name, LEI and designa
 
 - `snapshot_t0/` — `entities.csv`, `relationships.csv`, `sanctions.csv`, `repex.csv`
 - `snapshot_t1/` — `sanctions.csv` only: the same list with one designation added, one removed and one changed. The other three files are taken from `snapshot_t0/`.
-- `snapshot_t2/` — `entities.csv` and `relationships.csv`, loaded after t1 (Step 12): one stake raised (SCEN-10), one list record that states an LEI and so joins the registry's record (SCEN-14), one LEI that lapsed (SCEN-16, which keeps its outcome). The sanctions and exceptions are taken from the set before it.
+- `snapshot_t2/` — `entities.csv` and `relationships.csv`, loaded after t1 (Step 12): one stake raised (SCEN-10), one list record that states an LEI and so joins the registry's record (SCEN-14), one LEI that lapsed (SCEN-16, which keeps its outcome). The sanctions and exceptions are taken from the set before it. A scenario added later (SCEN-31 to SCEN-33) has its rows in t0 and t2 alike, and its designations in t0 and t1.
 
 What each scenario must produce is in [../eval/gold_scenarios.yaml](../eval/gold_scenarios.yaml). The files are checked by `uv run pytest tests/unit/test_fixtures.py -v`.
 
@@ -27,6 +27,8 @@ Every file starts with `source`, `source_record_id`, `as_of`, `confidence`. Then
 - `status` is the entity's legal status (`ACTIVE`, `INACTIVE`, `UNKNOWN`); `lei_status` is the status of its LEI record (`ISSUED`, `LAPSED`, `RETIRED`, ...). A registry row with an LEI gives its status; a list row states an LEI and leaves `lei_status` empty.
 - `jurisdiction` is an ISO 3166-1 alpha-2 country code.
 - `birth_dates` (ISO dates, possibly partial: `1971`, `1971-04`) and `nationalities` (ISO 3166-1 alpha-2) are a person's, each `|`-separated (Step 19). A file may leave both columns out; the t0 and t2 `entities.csv` have them, empty but for SCEN-31's two persons, who share a name and a country and differ in birth year.
+- `entity_type` is `LegalEntity`, `Person`, `Vessel` or `Aircraft` (Step 21). A vessel's IMO number is its `registration_number` under the `registration_authority_id` `IMO` (the seven digits): SCEN-32's vessel is `IMO` / `9000032`. An asset is owned or controlled, never an owner.
+- `basis` of an `OWNS` row is `shareholding`, or `as_trustee` for a stake held as a trustee (SCEN-33) or `as_firm_member` for one held as a member of a firm (Step 21).
 - `list_source` names the list a designation is on. `FX-OFAC-SDN` stands in for the OFAC SDN list, the one the OFAC pack applies; `FX-EU-LIST` stands in for a list it does not (SCEN-30).
 - Edge direction follows the ontology: `OWNS` owner → asset, `CONSOLIDATED_BY` child → parent, `CONTROLS` controller → controlled.
 

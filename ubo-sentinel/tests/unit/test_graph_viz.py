@@ -8,7 +8,15 @@ from e2e import screen_gold
 from ubo_sentinel.agents.supervisor import Supervisor
 from ubo_sentinel.audit.log import AuditLog
 from ubo_sentinel.graph.views import mask_decision, masked_values
-from ubo_sentinel.ui.graph_viz import LEGEND, STATE_STYLE, edge_rows, evidence_graph, to_html
+from ubo_sentinel.ui.graph_viz import (
+    ASSET_SHAPE,
+    LEGEND,
+    STATE_STYLE,
+    _vis_data,
+    edge_rows,
+    evidence_graph,
+    to_html,
+)
 
 
 @pytest.fixture
@@ -145,6 +153,26 @@ def test_a_name_cannot_end_the_script_it_is_written_into(decide, ontology):
     assert "\\u003c/script\\u003e\\u003cscript\\u003ealert(1)" in html
     # The popup shows the title as text, so it is not escaped as HTML.
     assert hostile in evidence_graph(view).nodes[0].title
+
+
+def test_a_vessel_is_drawn_in_its_own_shape_with_its_state(decide, ontology):
+    """Step 21 (SCEN-32): an asset is a hexagon, whatever its state, and says what it is."""
+    spec = spec_of(decide("SCEN-32"), ontology)
+    vessel = nodes(spec)["fx_registry:s32-vessel"]
+    assert vessel.is_asset and vessel.is_target and vessel.state == "blocked"
+    assert "[VESSEL, BLOCKED]" in vessel.label
+    assert "Vessel, PA" in vessel.title
+    drawn = {node["id"]: node for node in _vis_data(spec)["nodes"]}
+    assert drawn["fx_registry:s32-vessel"]["shape"] == ASSET_SHAPE
+    assert drawn["lei:FXS32OWNER0000000000"]["shape"] == STATE_STYLE["blocked"][1]
+    assert any(symbol.startswith("⬢") for symbol, _ in LEGEND)
+
+
+def test_a_holding_as_trustee_is_drawn_with_its_gap(decide, ontology):
+    """Step 21 (SCEN-33)."""
+    (edge,) = spec_of(decide("SCEN-33"), ontology).edges
+    assert edge.gaps == ("TRUST_HOLDING",) and edge.on_path
+    assert edge.label == "OWNS 60% ⚠"
 
 
 def test_the_page_loads_nothing_from_the_network(decide, ontology):

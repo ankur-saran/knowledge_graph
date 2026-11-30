@@ -101,6 +101,19 @@ def test_an_analyst_is_shown_no_person_and_a_reviewer_is(built):
     assert json.loads(person.output)["query"] == MASK and PII[0] not in person.output
 
 
+def test_a_vessel_is_screened_by_its_imo_number(built):
+    """Step 21 (SCEN-32): `--imo N` is the registration number the IMO number is."""
+    by_imo = run("screen", "--imo", "IMO 9000032", "--snapshot", "fixtures")
+    assert by_imo.exit_code == 0, by_imo.output
+    assert ": ESCALATE  (" in by_imo.output and "Resolved by: IDENTIFIER" in by_imo.output
+    assert "(`fx_registry:s32-vessel`)" in by_imo.output
+    by_number = run("screen", "--registration-number", "9000032")
+    assert payload_line(by_number.output) == payload_line(by_imo.output)
+    for wrong in (["--imo", "90000"], ["--imo", "9000032", "--registration-number", "9000032"]):
+        refused = run("screen", *wrong)
+        assert refused.exit_code == 2 and "seven digits" in refused.output
+
+
 def test_screen_refuses_what_it_cannot_run(built):
     assert run("screen", "Acme Trading FZE", "--role", "auditor").exit_code == 1
     assert run("screen", "Acme Trading FZE", "--role", "engineer").exit_code == 1
@@ -144,7 +157,7 @@ def test_a_broken_log_stops_a_screen(built):
 def test_eval_runs_every_scenario_from_query_to_decision(built):
     result = run("eval", "--suite", "pipeline")
     assert result.exit_code == 0, result.output
-    assert "31/31 scenarios passed" in result.output
+    assert "33/33 scenarios passed" in result.output
     assert "Uncited claims" in result.output and "(target 0)   ok" in result.output
     # Each decision the suite recorded is replayed from its event.
     assert "Replay fidelity         100.0%  (target 100%)  ok" in result.output
@@ -153,7 +166,7 @@ def test_eval_runs_every_scenario_from_query_to_decision(built):
 
     everything = run("eval", "--suite", "all")
     assert everything.exit_code == 0
-    assert "30/30 scenarios passed" in everything.output
-    assert "31/31 scenarios passed" in everything.output
+    assert "32/32 scenarios passed" in everything.output
+    assert "33/33 scenarios passed" in everything.output
     assert "Not run here" not in everything.output
     assert "Not run here (pipeline suite): SCEN-23" in run("eval", "--suite", "rules").output

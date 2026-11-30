@@ -75,12 +75,29 @@ def test_edge_directions_and_endpoints(shipped):
     )
     assert edges["CONSOLIDATED_BY"].subject.labels == ["LegalEntity"]
     assert set(edges["OWNS"].subject.labels) == {"LegalEntity", "Person"}
-    for rel_type, spec in edges.items():
-        if rel_type != "RELATED_TO":
-            assert spec.object.labels == ["LegalEntity"]
+    # A vessel or an aircraft may be owned or controlled (Step 21); a parent is a company.
+    assert edges["CONSOLIDATED_BY"].object.labels == ["LegalEntity"]
+    for rel_type in ("OWNS", "CONTROLS"):
+        assert set(edges[rel_type].object.labels) == {"LegalEntity", "Vessel", "Aircraft"}
     # A family or associate relation joins two persons, and has no direction (Step 20).
     related = edges["RELATED_TO"]
     assert related.subject.labels == related.object.labels == ["Person"]
+
+
+def test_an_asset_is_never_an_owner_or_a_controller(shipped, raw):
+    """Step 21: the asset labels are the vessel and the aircraft, and no edge type
+    names one as its subject."""
+    assert set(shipped.asset_labels) == {"Vessel", "Aircraft"}
+    for spec in shipped.edge_types.values():
+        assert not set(spec.subject.labels) & set(shipped.asset_labels)
+    broken = copy.deepcopy(raw)
+    broken["edge_types"]["OWNS"]["subject"]["labels"].append("Vessel")
+    with pytest.raises(ValidationError, match="names an asset as its owner"):
+        OntologyConfig.model_validate(broken)
+    broken = copy.deepcopy(raw)
+    broken["asset_labels"] = ["Vessel"]
+    with pytest.raises(ValidationError, match="asset_labels must be exactly"):
+        OntologyConfig.model_validate(broken)
 
 
 def test_designations_are_a_table_keyed_by_node(shipped):

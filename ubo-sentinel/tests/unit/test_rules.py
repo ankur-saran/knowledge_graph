@@ -650,7 +650,7 @@ def test_eval_reports_every_suite():
     build_with_the_cli()
     result = runner.invoke(app, ["eval", "--suite", "all"])
     assert result.exit_code == 0, result.output
-    assert "30/30 scenarios passed" in result.output
+    assert "32/32 scenarios passed" in result.output
     assert "SCEN-23" in result.output and "pipeline suite" in result.output
     for metric in ("Decision accuracy", "Evidence-path recall", "ER precision@1"):
         assert metric in result.output
@@ -775,6 +775,32 @@ def test_a_point_behaves_as_the_one_figure_did():
 
 def _packs():
     return {name: load_rule_pack(pack_path(name)) for name in ("ofac", "uk_ofsi", "eu")}
+
+
+def test_a_stake_held_as_trustee_is_the_trustee_s_and_a_gap_on_a_path():
+    """Step 21: counted as the trustee's holding (the cautious side), with a TRUST_HOLDING
+    gap on the edge, decision-relevant on a path; a firm member's stake has no gap."""
+    on_path = edge("A", "T", 60, basis="as_trustee")
+    off_path = edge("C", "T", 30, basis="as_trustee")
+    firm = edge("D", "T", 10, basis="as_firm_member")
+    result = RuleEngine(_packs()["ofac"]).evaluate(
+        graph("T", [on_path, off_path, firm]), [designated("A")]
+    )
+    assert (result.recommendation, result.blocked_set) == ("ESCALATE", ["A", "T"])
+    gaps = {(gap.code, gap.subject_id): gap.decision_relevant for gap in result.data_gaps}
+    assert gaps == {
+        ("TRUST_HOLDING", on_path.id): True,
+        ("TRUST_HOLDING", off_path.id): False,
+    }
+    # The same stake held outright blocks the same: only the gap differs.
+    plain = RuleEngine(_packs()["ofac"]).evaluate(
+        graph("T", [edge("A", "T", 60)]), [designated("A")]
+    )
+    assert (plain.recommendation, plain.blocked_set, plain.data_gaps) == (
+        "ESCALATE",
+        ["A", "T"],
+        [],
+    )
 
 
 def test_a_range_alone_makes_its_holder_possibly_blocked_and_reports_its_ends():

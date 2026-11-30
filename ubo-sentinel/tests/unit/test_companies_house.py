@@ -134,8 +134,8 @@ registered-owner-as-nominee-another-entity-northern-ireland-registered-overseas-
 # --- the natures of control -----------------------------------------------------------
 
 
-def owns(interest, low, high, bounds, trust_or_firm=False):
-    return NatureEdge("OWNS", "shareholding", interest, low, high, bounds, trust_or_firm)
+def owns(interest, low, high, bounds, trust_or_firm=False, basis="shareholding"):
+    return NatureEdge("OWNS", basis, interest, low, high, bounds, trust_or_firm)
 
 
 def test_every_published_nature_of_control_is_known():
@@ -171,10 +171,19 @@ def test_every_published_nature_of_control_is_known():
         ),
         ("right-to-appoint-and-remove-person", NatureEdge("CONTROLS", "board_appointment")),
         ("significant-influence-or-control", NatureEdge("CONTROLS", "significant_influence")),
-        # A trustee's or a firm member's holding maps as its plain form, marked (Step 21).
+        # A trustee's or a firm member's stake has its own basis (Step 21), and so has one
+        # held through control over a trust or a firm; a control right so held keeps its kind.
         (
             "voting-rights-25-to-50-percent-as-trust",
-            owns("voting", "25", "50", "(]", trust_or_firm=True),
+            owns("voting", "25", "50", "(]", trust_or_firm=True, basis="as_trustee"),
+        ),
+        (
+            "ownership-of-shares-75-to-100-percent-as-firm",
+            owns("equity", "75", "100", "[]", trust_or_firm=True, basis="as_firm_member"),
+        ),
+        (
+            "voting-rights-more-than-25-percent-as-control-over-trust-registered-overseas-entity",
+            owns("voting", "25", "100", "(]", trust_or_firm=True, basis="as_trustee"),
         ),
         (
             "significant-influence-or-control-as-control-over-firm-registered-overseas-entity",
@@ -350,7 +359,24 @@ def test_statements_are_reporting_exceptions_and_the_rest_are_counted(con, built
         "NO_REGISTRABLE_PERSON": 1,
         "UNSUPPORTED_NATURE": 1,
     }
-    assert counts["noted"]["ch_psc"] == {"TRUST_OR_FIRM": 3}
+    # A control right held as trustee or through a trust is noted; a stake so held has
+    # its own basis (Step 21).
+    assert counts["noted"]["ch_psc"] == {"TRUST_OR_FIRM_CONTROL": 1}
+
+
+def test_a_stake_held_as_trustee_or_as_a_firm_member_has_its_own_basis(con, built):
+    """Step 21: the PSC `-as-trust` and `-as-firm` natures."""
+    bases = {
+        (r["subject_id"].rsplit("/", 1)[-1], r["object_id"].removeprefix(CH), r["interest"]): (
+            r["basis"]
+        )
+        for r in rows(con, "silver_relationships", built, source="companies_house")
+        if r["rel_type"] == "OWNS" and r["basis"] != "shareholding"
+    }
+    assert bases == {
+        ("fxPsc0301", "FX100003", "equity"): "as_trustee",
+        ("fxBo0801", "OE000001", "voting"): "as_firm_member",
+    }
 
 
 def test_a_psc_keeps_its_birth_month_year_and_nationality_in_bronze(con, built):
