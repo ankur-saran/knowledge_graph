@@ -95,6 +95,7 @@ def _agrees(memo: Memo, state: PipelineState) -> list[str]:
             "blocked_set": [],
             "possibly_blocked_set": [],
             "paths": [],
+            "as_of": state.request.as_of,
         }
     else:
         expected = {
@@ -106,6 +107,7 @@ def _agrees(memo: Memo, state: PipelineState) -> list[str]:
             "paths": result.paths,
             "aggregate_pct": result.aggregate_pct,
             "effective_exposure": result.effective_exposure,
+            "as_of": state.request.as_of,
         }
         if state.target_id != result.target_id:
             return ["target_id"]

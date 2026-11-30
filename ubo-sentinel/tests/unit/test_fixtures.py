@@ -198,7 +198,9 @@ def test_stakes_exceed_100_only_where_a_scenario_says_so(relationships, canonica
     # Several sources may report one stake; the latest record counts once.
     stakes = {}
     for row in sorted(relationships, key=lambda row: row.as_of):
-        if row.rel_type == "OWNS" and row.pct is not None:
+        # A stake sold before the row's `as_of` is history (Step 22), not a holding.
+        ended = row.valid_to is not None and row.valid_to <= row.as_of
+        if row.rel_type == "OWNS" and row.pct is not None and not ended:
             stakes[canonical[row.subject_ref], canonical[row.object_ref]] = row.pct
     totals = defaultdict(Decimal)
     for (_, asset), pct in stakes.items():
@@ -284,11 +286,14 @@ def test_every_recommendation_reason_and_gap_is_covered(gold):
     # would move every decision id, so its tests build their own (test_document_extraction).
     # A range (Step 16) is in no fixture file, which keep their bytes: the pack scenarios
     # (PACK-10 to PACK-15) and tests/unit/test_silver.py cover it. No fixture program is
-    # one a pack ignores (Step 20): PACK-21 and tests/unit/test_rules.py cover it.
+    # one a pack ignores (Step 20): PACK-21 and tests/unit/test_rules.py cover it. The
+    # as-of scenarios (SCEN-34, SCEN-35) state every period, so no HISTORY_UNKNOWN:
+    # tests/unit/test_point_in_time.py covers it (Step 22).
     assert {gap.code for gap in gaps} == set(get_args(GapCode)) - {
         "CONFLICTING_PCT",
         "PCT_RANGE",
         "PROGRAM_NOT_APPLIED",
+        "HISTORY_UNKNOWN",
     }
     assert {gap.decision_relevant for gap in gaps} == {True, False}
     assert {s.suite for s in gold} == {"rules", "pipeline"}
@@ -325,7 +330,8 @@ def test_sanctions_use_two_programs_and_one_inactive_record(sanctions):
     # The OFAC pack's list, and one other list it does not apply (SCEN-30).
     assert {row.list_source for row in sanctions} == {"FX-OFAC-SDN", "FX-EU-LIST"}
     assert len({row.program for row in sanctions if row.list_source == "FX-OFAC-SDN"}) == 2
-    assert [row.is_active for row in sanctions].count(False) == 1
+    # One lapsed designation, and SCEN-34's lifted one (Step 22).
+    assert [row.is_active for row in sanctions].count(False) == 2
 
 
 def test_fixtures_hold_a_non_latin_alias_and_a_wide_parent(entities, relationships):

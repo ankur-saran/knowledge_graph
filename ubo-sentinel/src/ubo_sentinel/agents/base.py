@@ -9,7 +9,7 @@ decision does not depend on who asked for it.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,8 +28,9 @@ from ubo_sentinel.rules.pack import DEFAULT_PACK, RulePack
 # Raise when a change to the agents alters the decision a screen produces: how
 # Intake selects, what the memo holds, what the guardrail checks. It is part of
 # every `decision_id`. 4: the memo's matches state their corroboration, and Intake
-# scores a name by its candidate's entity type (Step 19).
-PIPELINE_VERSION = 4
+# scores a name by its candidate's entity type (Step 19). 5: a screen as of a date,
+# in the decision and its id, and the `HISTORY_UNKNOWN` gap (Step 22).
+PIPELINE_VERSION = 5
 
 # How Intake arrived at the target.
 ResolutionMethod = Literal["TARGET_ID", "IDENTIFIER", "SOLE_NAME", "ANALYST_PICK", "NOT_FOUND"]
@@ -42,6 +43,15 @@ class ScreenUsageError(ValueError):
     """The request cannot be run as given: an unknown target id, a pick that is out of range."""
 
 
+# A screen as of a date after the set's newest `as_of` (Step 22).
+AS_OF_AFTER_SET = "AS_OF_AFTER_SET"
+
+
+class AsOfAfterSet(ScreenUsageError):
+    """`as_of` is after the newest `as_of` of the set's snapshots: the set cannot know
+    that day. The message begins with `AS_OF_AFTER_SET`."""
+
+
 class ContractError(RuntimeError):
     """An agent was run without what it requires, or did not provide what it declares."""
 
@@ -51,7 +61,8 @@ class _Model(BaseModel):
 
 
 class ScreenRequest(_Model):
-    """What the caller asked for, as typed. None of it is part of the canonical payload."""
+    """What the caller asked for, as typed. None of it is part of the canonical payload
+    but `as_of`, which changes what is screened."""
 
     query: str = ""
     lei: str | None = None
@@ -65,6 +76,10 @@ class ScreenRequest(_Model):
     rule_pack: str = DEFAULT_PACK
     # Overrides the rule pack's `max_depth`.
     max_depth: int | None = Field(default=None, ge=1)
+    # Screen the graph as it stood on this date (Step 22): only the edges and the
+    # designations in force on it. Part of the decision and its id. Left out of the
+    # request's dump when None, so a recorded request reads as it did.
+    as_of: date | None = Field(default=None, exclude_if=lambda value: value is None)
     role: Role = "analyst"
     actor: str = "analyst"
     # A re-screen that a monitor run queued: the decision it follows on newer

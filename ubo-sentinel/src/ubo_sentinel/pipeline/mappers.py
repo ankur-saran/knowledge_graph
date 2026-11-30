@@ -39,10 +39,17 @@ STAGE_TABLES: dict[str, str] = {
         " is_ultimate BOOLEAN, pct_raw TEXT,"
         # A stake as a range (Step 16): a point has both ends equal and `[]`; an
         # unknown stake has none. `interest` is `equity` or `voting`.
-        " pct_low DECIMAL(7,4), pct_high DECIMAL(7,4), pct_bounds TEXT, interest TEXT"
+        " pct_low DECIMAL(7,4), pct_high DECIMAL(7,4), pct_bounds TEXT, interest TEXT,"
+        # The period the record states (Step 22): `[valid_from, valid_to)`, null
+        # unknown or open. `is_current`: in force on the record's own `as_of`, as
+        # the source says it (GLEIF's status, a PSC not ceased); an ended record is
+        # kept, never filtered, and only an as-of screen reads it.
+        " valid_from DATE, valid_to DATE, is_current BOOLEAN"
     ),
     "stg_sanctions": (
-        "entity_ref TEXT, program TEXT, list_date DATE, list_source TEXT, is_active BOOLEAN"
+        "entity_ref TEXT, program TEXT, list_date DATE, list_source TEXT, is_active BOOLEAN,"
+        # The period of the designation (Step 22): `[start_date, end_date)`.
+        " start_date DATE, end_date DATE"
     ),
     "stg_repex": "entity_ref TEXT, category TEXT, reason TEXT",
 }
@@ -101,6 +108,20 @@ def _dates(values: str) -> str:
     )
 
 
+def partial_date(text: str) -> str:
+    """SQL: an ISO date that may be partial (`2023`, `2023-05`) or a timestamp
+    (`2023-05-01T00:00:00Z`) as a DATE, a partial one at its first day; NULL for
+    anything else. OpenSanctions' `is_active` compares the text the same way."""
+    head = f"left(trim({text}), 10)"
+    return (
+        f"CASE WHEN regexp_full_match({head}, '[0-9]{{4}}')"
+        f" THEN TRY_CAST({head} || '-01-01' AS DATE)"
+        f" WHEN regexp_full_match({head}, '[0-9]{{4}}-[0-9]{{2}}')"
+        f" THEN TRY_CAST({head} || '-01' AS DATE)"
+        f" ELSE TRY_CAST({head} AS DATE) END"
+    )
+
+
 def _nationalities(values: str) -> str:
     """SQL: the countries a list of nationalities names (`ubo_nationality`), distinct
     and in order; a value that names no country is left out."""
@@ -150,6 +171,9 @@ MAPPERS: dict[str, Mapper] = {
             f"coalesce({_cast('pct_high', 'DECIMAL(7,4)')}, {_cast('pct', 'DECIMAL(7,4)')})",
             f"coalesce({_text('pct_bounds')}, CASE WHEN {_text('pct')} IS NOT NULL THEN '[]' END)",
             f"coalesce({_text('interest')}, 'equity')",
+            _cast("valid_from", "DATE"),
+            _cast("valid_to", "DATE"),
+            f"{_cast('valid_to', 'DATE')} IS NULL OR {_cast('valid_to', 'DATE')} > _as_of",
         ),
     ),
     "sanctions": Mapper(
@@ -160,6 +184,8 @@ MAPPERS: dict[str, Mapper] = {
             _cast("list_date", "DATE"),
             _text("list_source"),
             _cast("is_active", "BOOLEAN"),
+            _cast("start_date", "DATE"),
+            _cast("end_date", "DATE"),
         ),
     ),
     "repex": Mapper("stg_repex", (_text("entity_ref"), _text("category"), _text("reason"))),
@@ -216,8 +242,13 @@ GLEIF_REPEX_CATEGORIES = {
     "ULTIMATE_ACCOUNTING_CONSOLIDATION_PARENT": "ULTIMATE_PARENT",
 }
 
+# GLEIF states up to five periods of a relationship; the RELATIONSHIP_PERIOD one
+# is when it held (Step 22). An ended relationship (status INACTIVE, or the word
+# NULL) is kept with it, no longer filtered.
+GLEIF_PERIOD_FIELDS = tuple(f"Relationship.Period.{i}" for i in range(1, 6))
+GLEIF_RELATIONSHIP_PERIOD = "RELATIONSHIP_PERIOD"
+
 # Why GLEIF records are not staged.
-FILTER_INACTIVE = "INACTIVE_RELATIONSHIP"
 FILTER_UNSUPPORTED = "UNSUPPORTED_REL_TYPE"
 FILTER_NOT_LEI = "NODE_NOT_LEI"
 FILTER_DELETED = "DELETED"
@@ -260,6 +291,17 @@ def _gleif_entities() -> Mapper:
     )
 
 
+def _gleif_period(end: str) -> str:
+    """SQL: the start or end date (`end`: startDate, endDate) of a relationship's
+    RELATIONSHIP_PERIOD."""
+    whens = " ".join(
+        f"WHEN {_g(f'{period}.periodType')} = '{GLEIF_RELATIONSHIP_PERIOD}'"
+        f" THEN {partial_date(_g(f'{period}.{end}'))}"
+        for period in GLEIF_PERIOD_FIELDS
+    )
+    return f"CASE {whens} END"
+
+
 def _gleif_relationships() -> Mapper:
     rel_type = _g("Relationship.RelationshipType")
     pick = GLEIF_RELATIONS
@@ -280,11 +322,13 @@ def _gleif_relationships() -> Mapper:
             "NULL",
             "NULL",
             "'equity'",
+            _gleif_period("startDate"),
+            _gleif_period("endDate"),
+            # GLEIF writes INACTIVE, or the word NULL, for a relationship that has ended.
+            f"coalesce({_g('Relationship.RelationshipStatus')} = 'ACTIVE', false)",
         ),
         filters=(
             (FILTER_DELETED, f"{_g('DeletedAt')} IS NOT NULL"),
-            # GLEIF writes INACTIVE, or the word NULL, for a relationship that has ended.
-            (FILTER_INACTIVE, f"{_g('Relationship.RelationshipStatus')} IS DISTINCT FROM 'ACTIVE'"),
             (FILTER_UNSUPPORTED, f"NOT {_in(rel_type, tuple(GLEIF_RELATIONS))}"),
             (
                 FILTER_NOT_LEI,
@@ -379,6 +423,9 @@ OS_OTHER_LINK_SCHEMAS = (
     "Succession",
     "UnknownLink",
 )
+
+# The links whose period an as-of screen reads (Step 22).
+OS_DATED_LINKS = ("Ownership", "Directorship")
 
 FILTER_UNSUPPORTED_SCHEMA = "UNSUPPORTED_SCHEMA"
 FILTER_NO_ENTITY = "NO_ENTITY"
@@ -493,6 +540,10 @@ def _os_vehicle_links(prop: str) -> Mapper:
             "NULL",
             "NULL",
             "'equity'",
+            # A vehicle states no period of its owner or operator.
+            "NULL",
+            "NULL",
+            "true",
         ),
         skip=f"NOT {_in(_os('schema'), OS_ASSET_SCHEMAS)}",
         unnest=_values(prop),
@@ -513,6 +564,10 @@ def _os_sanctions() -> Mapper:
             # In force on the publish date (`_as_of`), never the clock. ISO dates
             # compare as text, so a partial end date (`2023`) is read too.
             f"{end} IS NULL OR {end} > CAST(_as_of AS VARCHAR)",
+            # The period (Step 22). A partial date is its first day, as the text
+            # comparison above reads it.
+            partial_date(_first("startDate")),
+            partial_date(end),
         ),
         filters=((FILTER_NO_ENTITY, f"{_first('entity')} IS NULL"),),
     )
@@ -534,6 +589,12 @@ def _os_relationships() -> Mapper:
             _first("percentage"),
             *(f"CASE WHEN {schema} = 'Ownership' THEN {end} END" for end in stake[1:]),
             "'equity'",
+            # FtM `Interval` dates (Step 22). A link is staged as in force, as it was
+            # before periods: only an as-of screen reads its dates. A family or an
+            # associate relation keeps none, since no rule reads its period.
+            f"CASE WHEN {_in(schema, OS_DATED_LINKS)} THEN {partial_date(_first('startDate'))} END",
+            f"CASE WHEN {_in(schema, OS_DATED_LINKS)} THEN {partial_date(_first('endDate'))} END",
+            "true",
         ),
         filters=(
             (FILTER_UNSUPPORTED, f"NOT {_in(schema, tuple(specs))}"),
@@ -827,10 +888,13 @@ def _ch_psc_relationships() -> Mapper:
             high,
             _nature_case("bounds"),
             f"coalesce({_nature_case('interest')}, 'equity')",
+            # Notified and ceased (Step 22): a ceased PSC is kept with its period.
+            partial_date(_psc("data.notified_on")),
+            partial_date(_psc("data.ceased_on")),
+            f"NOT {_PSC_CEASED}",
         ),
         filters=(
             (FILTER_NO_ENDS, _PSC_NO_COMPANY),
-            ("CEASED", _PSC_CEASED),
             ("UNSUPPORTED_NATURE", f"({_nature_case('rel_type')}) IS NULL"),
         ),
         skip=f"NOT {_in(_PSC_KIND, (*CH_INDIVIDUAL, *CH_CORPORATE))}",
@@ -877,7 +941,7 @@ def _ch_psc_entities() -> Mapper:
         ),
         skip=(
             f"NOT ({_in(_PSC_KIND, CH_INDIVIDUAL)} OR ({_in(_PSC_KIND, CH_CORPORATE)}"
-            f" AND NOT {_PSC_UK_CORPORATE})) OR {_PSC_CEASED} OR {_PSC_NO_COMPANY}"
+            f" AND NOT {_PSC_UK_CORPORATE})) OR {_PSC_NO_COMPANY}"
             f" OR {_psc('data.name')} IS NULL"
         ),
     )

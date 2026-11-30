@@ -49,6 +49,10 @@ Target: {{ name(memo.target_id) }}
 {% else %}
 Query: `{{ memo.query_norm }}` matched no entity.
 {% endif %}
+{% if memo.as_of is not none %}
+
+Screened as of {{ memo.as_of }}: only the ownership and the designations in force on that date.
+{% endif %}
 
 Rule recommendation: `{{ memo.recommendation }}`{% for reason in memo.reasons %}{{ " (" if loop.first else ", " }}`{{ reason }}`{{ ")" if loop.last }}{% endfor %}
 

@@ -1,4 +1,4 @@
-from datetime import UTC
+from datetime import UTC, date
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
@@ -58,6 +58,7 @@ def compute_decision_id(
     graph_digest: str,
     pipeline_version: int,
     query_identifiers: dict[str, str] | None = None,
+    as_of: date | None = None,
 ) -> str:
     """Deterministic id over the resolved snapshot ids, never the set alias.
 
@@ -67,17 +68,20 @@ def compute_decision_id(
     has not moved.
     """
     subject = target_id if target_id is not None else not_found_subject(query, query_identifiers)
-    return short_id(
-        [
-            subject,
-            snapshot_ids,
-            rule_pack_hash,
-            engine_version,
-            max_depth,
-            graph_digest,
-            pipeline_version,
-        ]
-    )
+    parts: list[object] = [
+        subject,
+        snapshot_ids,
+        rule_pack_hash,
+        engine_version,
+        max_depth,
+        graph_digest,
+        pipeline_version,
+    ]
+    # A screen as of a date (Step 22) is another decision than the screen of the
+    # set as it stands; the date is added only when given.
+    if as_of is not None:
+        parts.append(as_of.isoformat())
+    return short_id(parts)
 
 
 class Decision(BaseModel):
@@ -111,6 +115,9 @@ class Decision(BaseModel):
     # The `gold_digest` of the graph the screen read.
     graph_digest: NonEmptyStr
     max_depth: int = Field(ge=0)
+    # The date the screen read the graph as of (Step 22). In the canonical
+    # payload; left out of the dump when None.
+    as_of: date | None = Field(default=None, exclude_if=lambda value: value is None)
     created_at: UtcDatetime
     # Empty on a RECOMMENDED decision; filled when the view is rebuilt from the audit log.
     reviewed_by: str | None = None
@@ -146,6 +153,7 @@ class Decision(BaseModel):
             self.graph_digest,
             self.pipeline_version,
             self.query_identifiers,
+            self.as_of,
         )
         if self.decision_id != expected:
             raise ValueError(f"decision_id does not match its inputs (expected {expected})")

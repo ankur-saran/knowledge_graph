@@ -70,7 +70,9 @@ _TABLES: dict[str, tuple[str, str]] = {
     pct_bounds TEXT,
     interest TEXT NOT NULL,
     basis TEXT NOT NULL,
-    is_ultimate BOOLEAN NOT NULL,{_PROVENANCE},
+    is_ultimate BOOLEAN NOT NULL,
+    valid_from DATE,
+    valid_to DATE,{_PROVENANCE},
     supporting_records JSON NOT NULL,
     upper_id TEXT NOT NULL,
     lower_id TEXT NOT NULL""",
@@ -92,7 +94,32 @@ _TABLES: dict[str, tuple[str, str]] = {
     pct_bounds TEXT,
     interest TEXT NOT NULL,
     basis TEXT NOT NULL,
-    is_ultimate BOOLEAN NOT NULL,{_PROVENANCE},
+    is_ultimate BOOLEAN NOT NULL,
+    valid_from DATE,
+    valid_to DATE,{_PROVENANCE},
+    supporting_records JSON NOT NULL,
+    upper_id TEXT NOT NULL,
+    lower_id TEXT NOT NULL""",
+        "id",
+    ),
+    # Edges no longer in force on their record's `as_of` (Step 22), apart from
+    # `graph_edges` as relations are, so that no walker of it reads one: only an
+    # as-of screen does (`graph/projection.py`). An ended edge's id holds its period.
+    "graph_edges_ended": (
+        f"""
+    id TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    object_id TEXT NOT NULL,
+    rel_type TEXT NOT NULL,
+    pct DECIMAL(7,4),
+    pct_low DECIMAL(7,4),
+    pct_high DECIMAL(7,4),
+    pct_bounds TEXT,
+    interest TEXT NOT NULL,
+    basis TEXT NOT NULL,
+    is_ultimate BOOLEAN NOT NULL,
+    valid_from DATE,
+    valid_to DATE,{_PROVENANCE},
     supporting_records JSON NOT NULL,
     upper_id TEXT NOT NULL,
     lower_id TEXT NOT NULL""",
@@ -107,6 +134,8 @@ _TABLES: dict[str, tuple[str, str]] = {
     list_date DATE,
     list_source TEXT NOT NULL,
     is_active BOOLEAN NOT NULL,
+    start_date DATE,
+    end_date DATE,
     match_type TEXT NOT NULL,
     match_confidence DOUBLE NOT NULL,{_PROVENANCE}""",
         "id",
@@ -322,8 +351,9 @@ def _write_nodes(con: duckdb.DuckDBPyConnection, set_id: str) -> None:
                        AS upper_id,
                    CASE WHEN rel_type = 'CONSOLIDATED_BY' THEN subject_id ELSE object_id END
                        AS lower_id
-            -- A relation is no owner and nothing owned.
-            FROM silver_relationships WHERE snapshot_set_id = ? AND rel_type <> 'RELATED_TO'
+            -- A relation is no owner and nothing owned; an ended edge is no longer one.
+            FROM silver_relationships
+            WHERE snapshot_set_id = ? AND rel_type <> 'RELATED_TO' AND is_current
         ), up AS (
             SELECT lower_id AS id, count(*) AS n FROM ends GROUP BY lower_id
         ), down AS (
@@ -345,15 +375,16 @@ def _write_nodes(con: duckdb.DuckDBPyConnection, set_id: str) -> None:
 
 def _write_edges(con: duckdb.DuckDBPyConnection, set_id: str) -> None:
     for table, condition in (
-        ("graph_edges", "rel_type <> 'RELATED_TO'"),
-        ("graph_related", "rel_type = 'RELATED_TO'"),
+        ("graph_edges", "rel_type <> 'RELATED_TO' AND is_current"),
+        ("graph_related", "rel_type = 'RELATED_TO' AND is_current"),
+        ("graph_edges_ended", "NOT is_current"),
     ):
         con.execute(
             f"""
             INSERT INTO {table}
             SELECT snapshot_set_id, id, subject_id, object_id, rel_type, pct,
                 pct_low, pct_high, pct_bounds, interest, basis, is_ultimate,
-                {_PROV}, supporting_records,
+                valid_from, valid_to, {_PROV}, supporting_records,
                 CASE WHEN rel_type = 'CONSOLIDATED_BY' THEN object_id ELSE subject_id END,
                 CASE WHEN rel_type = 'CONSOLIDATED_BY' THEN subject_id ELSE object_id END
             FROM silver_relationships WHERE snapshot_set_id = ? AND {condition}
@@ -367,7 +398,7 @@ def _write_sanctions(con: duckdb.DuckDBPyConnection, set_id: str) -> None:
         f"""
         INSERT INTO graph_sanctions
         SELECT snapshot_set_id, id, entity_id, designated_entity_id, program, list_date,
-            list_source, is_active, match_type, match_confidence, {_PROV}
+            list_source, is_active, start_date, end_date, match_type, match_confidence, {_PROV}
         FROM silver_sanctions WHERE snapshot_set_id = ?
         """,
         [set_id],
@@ -419,6 +450,10 @@ def _check(con: duckdb.DuckDBPyConnection, set_id: str) -> None:
             SELECT count(*) FROM graph_edges e WHERE e.snapshot_set_id = $1 AND (
                 e.upper_id NOT IN (SELECT id FROM graph_nodes WHERE snapshot_set_id = $1)
                 OR e.lower_id NOT IN (SELECT id FROM graph_nodes WHERE snapshot_set_id = $1))""",
+        "ended edges with an end that is not a node": """
+            SELECT count(*) FROM graph_edges_ended e WHERE e.snapshot_set_id = $1 AND (
+                e.upper_id NOT IN (SELECT id FROM graph_nodes WHERE snapshot_set_id = $1)
+                OR e.lower_id NOT IN (SELECT id FROM graph_nodes WHERE snapshot_set_id = $1))""",
         "relations with an end that is not a node": """
             SELECT count(*) FROM graph_related e WHERE e.snapshot_set_id = $1 AND (
                 e.upper_id NOT IN (SELECT id FROM graph_nodes WHERE snapshot_set_id = $1)
@@ -451,7 +486,7 @@ def _check(con: duckdb.DuckDBPyConnection, set_id: str) -> None:
 
     for gold_tables, silver_table in (
         (("graph_nodes",), "silver_entities"),
-        (("graph_edges", "graph_related"), "silver_relationships"),
+        (("graph_edges", "graph_related", "graph_edges_ended"), "silver_relationships"),
         (("graph_sanctions",), "silver_sanctions"),
     ):
         gold_table = " and ".join(gold_tables)

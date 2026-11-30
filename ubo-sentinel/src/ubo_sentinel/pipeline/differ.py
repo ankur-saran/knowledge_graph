@@ -7,6 +7,10 @@ record that starts to state an LEI moves a designation to another entity with
 no sanctions row changed. Both show only after the mapper. Provenance
 (`snapshot_id`, `as_of`) differs between any two sets and is never compared.
 
+Periods (Step 22) are compared as fields: an edge that ends is removed from
+`graph_edges` and added to `graph_edges_ended` (its id holds its period), and a
+designation's `start_date` and `end_date` are designation fields.
+
 Both sets must be built by the same code: a diff across a change of
 transform would report the code's work as the data's.
 """
@@ -20,6 +24,7 @@ import duckdb
 
 from ubo_sentinel.models.canonical import quantize, sha256_hex, short_id
 from ubo_sentinel.models.change import Cause, Change, Domain, SetDiff
+from ubo_sentinel.models.sanction import DESIGNATION_FIELDS
 from ubo_sentinel.pipeline import gold, silver
 from ubo_sentinel.pipeline.bronze import SnapshotSet, resolve_set
 
@@ -48,7 +53,7 @@ class _Table:
     where: str = "TRUE"
 
 
-_DESIGNATION_FIELDS = ("program", "list_date", "list_source", "is_active")
+_DESIGNATION_FIELDS = DESIGNATION_FIELDS
 _MATCH_FIELDS = ("node_id", "designated_node_id", "match_type", "match_confidence")
 
 _EDGE_FIELDS = tuple(
@@ -64,6 +69,8 @@ _EDGE_FIELDS = tuple(
         "interest",
         "basis",
         "is_ultimate",
+        "valid_from",
+        "valid_to",
     )
 )
 
@@ -80,6 +87,9 @@ _TABLES = (
     # A family or associate relation (Step 20): an edge, compared as one. An edge
     # id names its relation type, so the two tables share no key.
     _Table("edge", "graph_related", "id", _EDGE_FIELDS, about=("upper_id", "lower_id")),
+    # Edges no longer in force (Step 22): an ended edge's id holds its period, so
+    # it shares no key with an edge in force.
+    _Table("edge", "graph_edges_ended", "id", _EDGE_FIELDS, about=("upper_id", "lower_id")),
     # Each link once, from its smaller end.
     _Table(
         "link",

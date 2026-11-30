@@ -1,6 +1,7 @@
 """`ubo screen`: screen one entity and print the recommendation and its memo."""
 
 import sys
+from datetime import date
 from typing import Annotated
 
 import typer
@@ -145,6 +146,14 @@ def screen(
         str | None,
         typer.Option("--investigation-id", help="The investigation that suggested this screen."),
     ] = None,
+    as_of: Annotated[
+        str | None,
+        typer.Option(
+            "--as-of",
+            help="Screen the graph as it stood on this date (YYYY-MM-DD): only the"
+            " ownership and designations in force on it.",
+        ),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Print the decision as JSON.")] = False,
 ) -> None:
     """Screen an entity: resolve it, walk its owners, apply the rule pack, write the memo."""
@@ -160,6 +169,13 @@ def screen(
             )
             raise typer.Exit(code=2)
         registration_number = number
+    as_of_date = None
+    if as_of is not None:
+        try:
+            as_of_date = date.fromisoformat(as_of)
+        except ValueError:
+            typer.echo("--as-of takes a date, YYYY-MM-DD.", err=True)
+            raise typer.Exit(code=2) from None
     if not query and not (lei or registration_number or target_id):
         typer.echo("Give a name or an LEI to screen, or --target-id.", err=True)
         raise typer.Exit(code=2)
@@ -176,6 +192,7 @@ def screen(
             snapshot=snapshot,
             rule_pack=rule_pack,
             max_depth=max_depth,
+            as_of=as_of_date,
             role=role,
             actor=actor or role,
             assist_run_id=assist_run,

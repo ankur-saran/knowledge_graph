@@ -4,6 +4,7 @@ A gold scenario states what the rule engine must conclude for one fixture
 target, and why. The evaluator and the integration tests load it through here.
 """
 
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -98,6 +99,9 @@ class GoldScenario(_Spec):
     id: ScenarioId
     suite: Suite = "rules"
     query: NonEmptyStr
+    # Screen the graph as it stood on this date (Step 22); every expectation is of
+    # that screen. None screens the set as it stands.
+    as_of: date | None = None
     # The entity to screen; the analyst's choice when the query is ambiguous.
     target_id: NonEmptyStr | None
     expect_disambiguation: bool = False

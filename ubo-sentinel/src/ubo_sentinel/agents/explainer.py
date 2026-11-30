@@ -6,6 +6,7 @@ The stored memo is unmasked; a role's memo is rendered from the masked memo
 that `GraphView.mask_decision` returns.
 """
 
+from datetime import date
 from decimal import Decimal
 from functools import cache
 
@@ -54,6 +55,8 @@ GAP_ACTIONS: dict[GapCode, ActionCode] = {
     "PCT_RANGE": "OBTAIN_SHAREHOLDING",
     # Whom the trustee holds the shares for (Step 21).
     "TRUST_HOLDING": "OBTAIN_SHAREHOLDING",
+    # When the holding (or the designation) began and ended (Step 22).
+    "HISTORY_UNKNOWN": "OBTAIN_SHAREHOLDING",
     # Never decides, so never asked for; here so that every gap has an action.
     "PROGRAM_NOT_APPLIED": "COMPARE_MATCH_RECORDS",
 }
@@ -172,12 +175,42 @@ def build_memo(
     rule_result: RuleResult | None = None,
     what_if: WhatIf | None = None,
     referenced: list[Entity] | None = None,
+    as_of: date | None = None,
 ) -> Memo:
     """The memo of one screen.
 
     Without a subgraph the query matched nothing. With a subgraph and no rule
-    result, the graph had more evidence paths than the pack allows.
+    result, the graph had more evidence paths than the pack allows. `as_of` is
+    the date a screen read the graph as of (Step 22).
     """
+    memo = _build_memo(
+        pack=pack,
+        max_depth=max_depth,
+        datasets=datasets,
+        query=query,
+        identifiers=identifiers,
+        subgraph=subgraph,
+        matches=matches,
+        rule_result=rule_result,
+        what_if=what_if,
+        referenced=referenced,
+    )
+    return memo if as_of is None else memo.model_copy(update={"as_of": as_of})
+
+
+def _build_memo(
+    *,
+    pack: RulePack,
+    max_depth: int,
+    datasets: list[DatasetRef],
+    query: str,
+    identifiers: dict[str, str] | None,
+    subgraph: SubGraph | None,
+    matches: list[SanctionMatch] | None,
+    rule_result: RuleResult | None,
+    what_if: WhatIf | None,
+    referenced: list[Entity] | None,
+) -> Memo:
     if subgraph is None:
         return _memo_not_found(pack, max_depth, datasets, query, identifiers)
 
@@ -641,5 +674,6 @@ class ExplainerAgent(BaseAgent):
             rule_result=state.rule_result,
             what_if=state.what_if,
             referenced=referenced,
+            as_of=state.request.as_of,
         )
         return state.with_(memo=memo)

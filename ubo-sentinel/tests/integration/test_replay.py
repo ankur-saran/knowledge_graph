@@ -108,3 +108,14 @@ def test_a_cut_tail_verifies_and_its_receipt_does_not(journey):
     assert cli("audit", "verify").exit_code == 0
     cut = cli("audit", "verify", "--expect-head", receipt)
     assert cut.exit_code == 1 and "does not hold the expected head" in cut.output
+
+
+def test_a_screen_as_of_a_date_replays_identical():
+    # Step 22: the date is in the recorded request, so replay screens the same day.
+    for command in (["ingest", "--source", "fixtures"], ["normalize"], ["build-graph"]):
+        assert cli(*command).exit_code == 0
+    for query in ("Quillmere Dye Works Ltd", "Corrowick Lime Kilns Ltd"):
+        screened = cli("screen", query, "--as-of", "2025-06-30", "--actor", "a.analyst")
+        assert screened.exit_code == 0, screened.output
+        assert "CLEAR" in screened.output and "As of: 2025-06-30" in screened.output
+        replay(decision_id_of(screened.output), "--deep")

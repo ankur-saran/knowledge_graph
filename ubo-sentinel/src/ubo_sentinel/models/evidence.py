@@ -31,6 +31,10 @@ GapCode = Literal[
     # An ownership edge whose stake is held as a trustee (Step 21): counted as the
     # trustee's, and the beneficiaries are unknown. It decides on a path.
     "TRUST_HOLDING",
+    # On a screen as of a date (Step 22): an edge, or a designation on a node,
+    # whose source states no period, so it was read as in force that day. It
+    # decides on a path.
+    "HISTORY_UNKNOWN",
 ]
 
 # Why a recommendation was made. The last four come from the agent pipeline, not the rules.

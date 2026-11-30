@@ -91,7 +91,10 @@ _TABLES: dict[str, tuple[str, str]] = {
     pct_bounds TEXT,
     interest TEXT NOT NULL,
     basis TEXT NOT NULL,
-    is_ultimate BOOLEAN NOT NULL,{_PROVENANCE},
+    is_ultimate BOOLEAN NOT NULL,
+    valid_from DATE,
+    valid_to DATE,
+    is_current BOOLEAN NOT NULL,{_PROVENANCE},
     supporting_records JSON NOT NULL""",
         "id",
     ),
@@ -104,6 +107,8 @@ _TABLES: dict[str, tuple[str, str]] = {
     list_date DATE,
     list_source TEXT NOT NULL,
     is_active BOOLEAN NOT NULL,
+    start_date DATE,
+    end_date DATE,
     match_type TEXT NOT NULL,
     match_confidence DOUBLE NOT NULL,{_PROVENANCE}""",
         "id",
@@ -277,9 +282,16 @@ def read_entities(con: duckdb.DuckDBPyConnection, snapshot_set_id: str) -> list[
     return [Entity.model_validate(fold_provenance(row)) for row in rows]
 
 
-def read_relationships(con: duckdb.DuckDBPyConnection, snapshot_set_id: str) -> list[Relationship]:
+def read_relationships(
+    con: duckdb.DuckDBPyConnection, snapshot_set_id: str, ended: bool = False
+) -> list[Relationship]:
+    """The set's edges in force on its `as_of`; with `ended`, those that are not (Step 22)."""
     rows = read_rows(con, "silver_relationships", snapshot_set_id)
-    return [Relationship.model_validate(fold_provenance(row)) for row in rows]
+    return [
+        Relationship.model_validate(fold_provenance(row))
+        for row in rows
+        if row.pop("is_current") != ended
+    ]
 
 
 def read_sanctions(con: duckdb.DuckDBPyConnection, snapshot_set_id: str) -> list[Sanction]:

@@ -123,8 +123,9 @@ def test_json_columns_are_canonical_json(con, t0):
             assert row[column].encode("utf-8") == canonical_json(json.loads(row[column])), table
 
 
-# Staging columns no fixture file has: only a registry states a successor LEI.
-REAL_ONLY_COLUMNS = {"successor_lei"}
+# Staging columns no fixture file has: only a registry states a successor LEI, and
+# whether a record is in force on its `as_of` is derived from its period (Step 22).
+REAL_ONLY_COLUMNS = {"successor_lei", "is_current"}
 
 
 def test_staging_columns_are_the_fixture_row_fields(con, t0):
@@ -401,11 +402,12 @@ def test_the_newest_record_with_a_percentage_decides_an_edge(con, ontology, t0_c
 
 
 def _with_range_columns(path):
-    """Rewrite relationships.csv with the optional range columns, every one empty."""
+    """Rewrite relationships.csv with the optional range columns, every one empty, and
+    without the period columns (Step 22), so appended rows end with the range."""
     lines = path.read_text(encoding="utf-8").splitlines()
     rows = [
-        lines[0] + ",pct_low,pct_high,pct_bounds,interest",
-        *(line + ",,,," for line in lines[1:]),
+        ",".join(lines[0].split(",")[:10]) + ",pct_low,pct_high,pct_bounds,interest",
+        *(",".join(line.split(",")[:10]) + ",,,," for line in lines[1:]),
     ]
     path.write_text("\n".join(rows) + "\n", encoding="utf-8", newline="")
 
@@ -497,9 +499,11 @@ def test_edges_that_cannot_be_loaded_are_rejected_with_a_reason(con, ontology, t
         ("sanctions", "s99-des"): ("UNRESOLVED_REF", "fx_list:s99-missing"),
         ("repex", "s99-repex"): ("UNRESOLVED_REF", "fx_registry:s99-missing"),
     }
-    # Nothing rejected was loaded, and nothing else was lost.
-    assert len(read_relationships(con, set_id)) == 82
-    assert len(read_sanctions(con, set_id)) == 37
+    # Nothing rejected was loaded, and nothing else was lost. One edge has ended
+    # (SCEN-35's sold stake, Step 22).
+    assert len(read_relationships(con, set_id)) == 84
+    assert len(read_relationships(con, set_id, ended=True)) == 1
+    assert len(read_sanctions(con, set_id)) == 40
     assert len(read_reporting_exceptions(con, set_id)) == 4
 
 
@@ -540,7 +544,7 @@ def test_match_type_says_how_a_designation_reaches_its_entity(con, t0):
     review = reached["s14-des", "lei:FXS14OWNER0000000000"]
     assert review.match_confidence < MATCH_THRESHOLD
     assert reached["s26-des", "lei:FXS26OWNER0000000000"].match_confidence >= MATCH_THRESHOLD
-    assert len({sanction.id for sanction in reached.values()}) == len(reached) == 37
+    assert len({sanction.id for sanction in reached.values()}) == len(reached) == 40
 
 
 # --- gold scenarios -----------------------------------------------------------------

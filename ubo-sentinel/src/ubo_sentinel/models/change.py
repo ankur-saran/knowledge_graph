@@ -1,6 +1,7 @@
 """What changed between two snapshot sets, and what is to be screened again because of it."""
 
 from collections import Counter
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -94,6 +95,9 @@ class RescreenItem(_Model):
     prior_outcome: str | None = None
     rule_pack_id: NonEmptyStr
     max_depth: int = Field(ge=1)
+    # The date a screen as of one read (Step 22); its re-screen reads the same date.
+    # Left out of the dump when None, so a queue's digest is as it was.
+    as_of: date | None = Field(default=None, exclude_if=lambda value: value is None)
     reason: QueueReason
     causes: list[Cause] = []
     # The changes that reach the decision, sorted.

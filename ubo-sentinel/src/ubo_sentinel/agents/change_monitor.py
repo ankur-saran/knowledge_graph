@@ -23,7 +23,7 @@ decision that waits for a reviewer.
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -75,13 +75,40 @@ class _Baseline:
     request: dict[str, Any]
 
 
-def item_key(decision: Decision) -> tuple[str, str, str, int]:
+def item_key(decision: Decision) -> tuple:
     """What a re-screen must match to replace a decision: the entity (or the query
-    that found nothing), the rule pack and the depth."""
+    that found nothing), the rule pack, the depth, and the date a screen as of one
+    read (Step 22: a screen as of a date never replaces one of the set as it stands)."""
+    dated = (decision.as_of.isoformat(),) if decision.as_of else ()
     if decision.target_id is not None:
-        return ("target", decision.target_id, decision.rule_pack_id, decision.max_depth)
+        return ("target", decision.target_id, decision.rule_pack_id, decision.max_depth, *dated)
     subject = not_found_subject(decision.query, decision.query_identifiers)
-    return ("query", subject, decision.rule_pack_id, decision.max_depth)
+    return ("query", subject, decision.rule_pack_id, decision.max_depth, *dated)
+
+
+# A change's period fields, by domain (Step 22).
+_PERIODS = {"edge": ("valid_from", "valid_to"), "designation": ("start_date", "end_date")}
+
+
+def covers(change: Change, on: date) -> bool:
+    """True when the change may bear on what was in force on a date: a side of it
+    (before, after) whose period holds the date, or a change with no period.
+
+    A null end is read as open, so an ended edge whose end its source does not
+    state is taken to cover the date: re-screened, the cautious side.
+    """
+    fields = _PERIODS.get(change.domain)
+    if fields is None:
+        return True
+    for side in (change.before, change.after):
+        if side is None or fields[0] not in side:
+            continue
+        start, end = (side[field] for field in fields)
+        if (start is None or date.fromisoformat(start) <= on) and (
+            end is None or on < date.fromisoformat(end)
+        ):
+            return True
+    return False
 
 
 def default_curr(con: duckdb.DuckDBPyConnection, family: str | None) -> SnapshotSet:
@@ -172,7 +199,8 @@ def baselines(
         if decision.snapshot_set_id == curr.snapshot_set_id:
             # A screen that now resolves replaces the one that found nothing.
             query = not_found_subject(decision.query, decision.query_identifiers)
-            done |= keys | {("query", query, decision.rule_pack_id, decision.max_depth)}
+            dated = (decision.as_of.isoformat(),) if decision.as_of else ()
+            done |= keys | {("query", query, decision.rule_pack_id, decision.max_depth, *dated)}
             continue
         key = item_key(decision)
         held = newest.get(key)
@@ -269,6 +297,7 @@ def _item(
         prior_outcome=decision.final_outcome,
         rule_pack_id=decision.rule_pack_id,
         max_depth=decision.max_depth,
+        as_of=decision.as_of,
         reason=reason,
         causes=sorted({change.cause for change in changes}),
         change_ids=sorted({change.change_id for change in changes}),
@@ -334,11 +363,17 @@ def build_queue(
                 if _now_resolves(con, curr.snapshot_set_id, baseline.request):
                     items.append(_item(baseline, "NOW_RESOLVES", "RESOLVER"))
                 continue
-            by_footprint = footprint_hits(decision, diff.changes)
+            # A screen as of a date is moved only by a change to what was in force
+            # on it (Step 22): a late filing of a period that covers the date.
+            changes = diff.changes
+            if decision.as_of is not None:
+                changes = [change for change in changes if covers(change, decision.as_of)]
+            in_scope = {change.change_id for change in changes}
+            by_footprint = footprint_hits(decision, changes)
             walked = {
                 change_id: hops
                 for change_id, hops in reached.get(decision.target_id, {}).items()
-                if hops <= decision.max_depth
+                if hops <= decision.max_depth and change_id in in_scope
             }
             if not by_footprint and not walked:
                 continue
@@ -381,7 +416,8 @@ def build_queue(
 
 def _with_status(item: RescreenItem, done: set[tuple]) -> RescreenItem:
     kind = "target" if item.target_id else "query"
-    key = (kind, item.target_id or item.query_norm, item.rule_pack_id, item.max_depth)
+    dated = (item.as_of.isoformat(),) if item.as_of else ()
+    key = (kind, item.target_id or item.query_norm, item.rule_pack_id, item.max_depth, *dated)
     if key in done:
         return item.model_copy(update={"status": "DONE"})
     return item
@@ -546,6 +582,7 @@ def rescreen(
             "snapshot": run.curr_set_id,
             "rule_pack": recorded.get("rule_pack") or DEFAULT_PACK,
             "max_depth": item.max_depth,
+            "as_of": item.as_of,
             "role": role,
             "actor": actor,
             "supersedes": item.prior_decision_id,

@@ -36,7 +36,8 @@ def summary_lines(view: DecisionView, recorded: str = "", resolved_by: str = "")
         lines.append(f"Resolved by: {resolved_by}")
     lines += [
         f"Snapshot set: {view.snapshot_set_id}   Rule pack: {view.rule_pack_id}"
-        f"   Depth: {view.max_depth}",
+        f"   Depth: {view.max_depth}"
+        + (f"   As of: {view.as_of.isoformat()}" if view.as_of else ""),
         f"Payload SHA-256: {view.payload_sha256}",
     ]
     if view.final_outcome:

@@ -306,6 +306,9 @@ class Memo(_Model):
     next_actions: list[NextAction] = []
     rule_pack: RulePackRef
     disclaimer: str = DISCLAIMER
+    # The date the screen read the graph as of (Step 22); left out of the dump
+    # for a screen of the set as it stands.
+    as_of: date | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("reasons", "blocked_set", "possibly_blocked_set")
     @classmethod
@@ -428,6 +431,8 @@ class DecisionView(_Model):
     pipeline_version: int
     graph_digest: NonEmptyStr
     max_depth: int
+    # The date the screen read the graph as of (Step 22).
+    as_of: date | None = None
     created_at: UtcDatetime
     reviewed_by: str | None = None
     review_reason: str | None = None

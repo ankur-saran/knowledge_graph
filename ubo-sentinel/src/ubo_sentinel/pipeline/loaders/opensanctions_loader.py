@@ -104,6 +104,9 @@ OS_RELATIONSHIPS = RealDataset(
         "person",
         "relative",
         "associate",
+        # A link's period (Step 22). A snapshot ingested before states none.
+        "startDate",
+        "endDate",
     ),
     key=("id",),
     # Links the graph does not hold (employment, membership, ...) are in Bronze, counted.

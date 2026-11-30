@@ -39,16 +39,17 @@ Every edge runs subject → object.
 | `CONSOLIDATED_BY` | child → parent | `LegalEntity` | `LegalEntity` |
 | `CONTROLS` | controller → controlled | `LegalEntity`, `Person` | `LegalEntity`, `Vessel`, `Aircraft` |
 
-Properties: `id`, `subject_id`, `object_id`, `rel_type`, `pct`, `basis`, `is_ultimate`.
+Properties: `id`, `subject_id`, `object_id`, `rel_type`, `pct`, `basis`, `is_ultimate`, `valid_from`, `valid_to`.
 
 - `pct` is a decimal percentage, greater than 0 and at most 100, kept to 4 decimal places. It is empty when the source gives no percentage; an empty `pct` is a data gap, never zero. A share a list writes as text is read on the cautious side, since it is compared with a threshold from below: `50`, `50%`, `50.0` and `12,5` as written, a range (`25-50`) at its upper bound, `<10` or `>50` at the bound it states; anything else (`majority`) is empty, and Silver counts it (`counts.unreadable.pct`).
 - `basis` is one of `shareholding`, `as_trustee`, `as_firm_member`, `accounting_consolidation`, `directorship`, `board_appointment`, `significant_influence`, `other`, `family`, `associate`. An `OWNS` edge is `shareholding`, `as_trustee` or `as_firm_member` (Step 21: a stake held as a trustee or as a member of a firm, counted as the holder's own; one held as trustee is a `TRUST_HOLDING` gap, since whom it is held for is not known).
-- There is one edge per subject, object, relation and `is_ultimate`. When several records report it, the newest record that gives a percentage decides it, and `supporting_records` lists them all.
+- `valid_from` and `valid_to` are the period the source states (Step 22): in force from `valid_from`, and no longer on `valid_to`; empty is unknown or open. An edge no longer in force on its record's `as_of` (an ended GLEIF relationship, a ceased PSC, a fixture row whose `valid_to` has passed) is kept, with an id that holds its period, in `graph_edges_ended`: only a screen as of a date reads it. On a date, an edge with no end stated is in force if its record is, and an ended one on any day before its record's `as_of`; a screen as of a date marks an edge whose source states no period as `HISTORY_UNKNOWN`.
+- There is one edge per subject, object, relation and `is_ultimate` in force. When several records report it, the newest record that gives a percentage decides it, and `supporting_records` lists them all.
 - Gold stores each edge's `upper_id` (owner, parent or controller) and `lower_id`. Only `pipeline/gold.py` and code under `graph/` reason about raw edge direction. Everything else asks for "owners or controllers of X".
 
 ## Designations
 
-A sanctions designation is not an edge. Designations are rows in the `graph_sanctions` table, keyed by node id, with properties `id`, `entity_id`, `designated_entity_id`, `program`, `list_date`, `list_source`, `is_active`, `match_type`, `match_confidence`.
+A sanctions designation is not an edge. Designations are rows in the `graph_sanctions` table, keyed by node id, with properties `id`, `entity_id`, `designated_entity_id`, `program`, `list_date`, `list_source`, `is_active`, `start_date`, `end_date`, `match_type`, `match_confidence`. `is_active` is whether it is in force on its record's `as_of`; `start_date` and `end_date` are its period (Step 22), read the way an edge's is by a screen as of a date.
 
 There is one row per designation and entity it reaches. `program`, `list_date`, `list_source` and `is_active` describe the designation. `match_type` (`DIRECT`, `LEI`, `REGISTRATION`, `SUCCESSOR_LEI`, `FUZZY_NAME`) and `match_confidence` describe how the designation was linked to that entity:
 

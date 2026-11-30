@@ -1,6 +1,7 @@
 """Compare what the rule engine concludes with what a gold scenario expects."""
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from ubo_sentinel.graph import queries
@@ -38,12 +39,19 @@ class ScenarioReport:
 
 
 def screen(
-    store: GraphStore, engine: RuleEngine, target_id: str, max_depth: int | None = None
+    store: GraphStore,
+    engine: RuleEngine,
+    target_id: str,
+    max_depth: int | None = None,
+    as_of: date | None = None,
 ) -> RuleResult:
-    """Run the rules for one entity of the store's set. The depths are the pack's unless given."""
+    """Run the rules for one entity of the store's set. The depths are the pack's unless given;
+    with `as_of`, on the graph as it stood that day (Step 22)."""
     pack = engine.pack
     depth = pack.max_depth if max_depth is None else max_depth
-    subgraph = queries.get_ownership_subgraph(store, target_id, depth, pack.max_depth_down)
+    subgraph = queries.get_ownership_subgraph(
+        store, target_id, depth, pack.max_depth_down, as_of=as_of
+    )
     return engine.evaluate(subgraph, queries.get_sanctioned_nodes(store, subgraph))
 
 
@@ -94,7 +102,7 @@ def run_rules_suite(
 ) -> list[ScenarioReport]:
     """Screen the target of every `rules` scenario and compare."""
     return [
-        compare(screen(store, engine, scenario.target_id), scenario)
+        compare(screen(store, engine, scenario.target_id, as_of=scenario.as_of), scenario)
         for scenario in scenarios
         if scenario.suite == "rules"
     ]

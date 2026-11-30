@@ -699,3 +699,24 @@
   rationale: A designated person holds 60 % of the target as a trustee. A stake held as trustee is
     counted as the trustee's own, the cautious side (Step 21), so the 50 % rule blocks the target;
     whom the trustee holds it for is not known, a decision-relevant TRUST_HOLDING gap on the path.
+
+- id: SCEN-34
+  query: Quillmere Dye Works Ltd
+  as_of: 2025-06-30
+  target_id: lei:FXS34TARGET000000000
+  expected_recommendation: CLEAR
+  rationale: A person who owns 70 % of the target was designated in 2021, the designation was lifted
+    on 2024-11-30, and the person was designated again on 2025-09-01. Screened as of 2025-06-30
+    (Step 22), neither designation was in force, so nothing blocks the target. Every row states its
+    period, so no HISTORY_UNKNOWN gap. Screened as the set stands, the second designation blocks the
+    owner and the 50 % rule the target (ESCALATE).
+
+- id: SCEN-35
+  query: Corrowick Lime Kilns Ltd
+  as_of: 2025-06-30
+  target_id: lei:FXS35TARGET000000000
+  expected_recommendation: CLEAR
+  rationale: A designated company held 60 % of the target from 2018 and sold the stake on
+    2025-04-01, before the payment date of 2025-06-30. Screened as of that date (Step 22), the sold
+    stake is no longer in force and the buyer is not designated, so the target is clear. Screened as
+    of a day before the sale, the seller's stake blocks it (ESCALATE).

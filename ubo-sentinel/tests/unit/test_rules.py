@@ -650,7 +650,7 @@ def test_eval_reports_every_suite():
     build_with_the_cli()
     result = runner.invoke(app, ["eval", "--suite", "all"])
     assert result.exit_code == 0, result.output
-    assert "32/32 scenarios passed" in result.output
+    assert "34/34 scenarios passed" in result.output
     assert "SCEN-23" in result.output and "pipeline suite" in result.output
     for metric in ("Decision accuracy", "Evidence-path recall", "ER precision@1"):
         assert metric in result.output

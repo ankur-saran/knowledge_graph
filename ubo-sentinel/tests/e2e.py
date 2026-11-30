@@ -89,7 +89,9 @@ def person_pii(entities):
 
 def screen_gold(supervisor, scenario, snapshot, con=None, **request):
     """Screen a gold scenario's query as an analyst would, picking its target when asked."""
-    first = ScreenRequest(query=scenario.query, snapshot=snapshot, **request)
+    first = ScreenRequest(
+        query=scenario.query, snapshot=snapshot, **({"as_of": scenario.as_of} | request)
+    )
     outcome = supervisor.run(first, con)
     if isinstance(outcome, NeedsDisambiguation):
         ids = [match.entity_id for match in outcome.candidates]

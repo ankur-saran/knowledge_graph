@@ -11,6 +11,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from functools import wraps
 from typing import Any
 
@@ -121,10 +122,17 @@ def resolve_entity(
 
 @query
 def get_ownership_subgraph(
-    store: GraphStore, entity_id: str, max_depth_up: int, max_depth_down: int
+    store: GraphStore,
+    entity_id: str,
+    max_depth_up: int,
+    max_depth_down: int,
+    as_of: date | None = None,
 ) -> SubGraph:
-    """The entity, its owners and controllers up to `max_depth_up` hops, and context below."""
-    return projection.extract_ego_graph(store, entity_id, max_depth_up, max_depth_down)
+    """The entity, its owners and controllers up to `max_depth_up` hops, and context below.
+
+    With `as_of`, the graph as it stood on that date: the edges in force on it (Step 22).
+    """
+    return projection.extract_ego_graph(store, entity_id, max_depth_up, max_depth_down, as_of=as_of)
 
 
 @query
@@ -132,11 +140,12 @@ def get_sanctioned_nodes(store: GraphStore, subgraph: SubGraph) -> list[Sanction
     """The designations that reach a node of the subgraph, active or not.
 
     One match per node and designated entity. Which matches block is for the
-    rule engine to say.
+    rule engine to say. On a subgraph read as of a date (Step 22), a record's
+    `is_active` says whether it was in force on that date (`Sanction.in_force_on`).
     """
     rows = store.rows(
         "SELECT id, node_id AS entity_id, designated_node_id AS designated_entity_id, program,"
-        " list_date, list_source, is_active, match_type, match_confidence,"
+        " list_date, list_source, is_active, start_date, end_date, match_type, match_confidence,"
         f" {', '.join(Provenance.model_fields)} FROM graph_sanctions"
         f" WHERE snapshot_set_id = ? AND node_id IN {id_list()} ORDER BY id",
         [store.set_id, [node.id for node in subgraph.nodes]],
@@ -144,6 +153,9 @@ def get_sanctioned_nodes(store: GraphStore, subgraph: SubGraph) -> list[Sanction
     groups: dict[tuple[str, str], list[Sanction]] = defaultdict(list)
     for row in rows:
         sanction = Sanction.model_validate(fold_provenance(row))
+        if subgraph.as_of is not None:
+            in_force = sanction.in_force_on(subgraph.as_of)
+            sanction = sanction.model_copy(update={"is_active": in_force})
         groups[sanction.entity_id, sanction.designated_entity_id].append(sanction)
     ends = sorted({end for pair in groups for end in pair})
     nodes = {node.id: node for node in projection.read_nodes(store, ends)}

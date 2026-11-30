@@ -42,6 +42,7 @@ def decision_id_of(state: PipelineState, ctx: ScreenContext) -> str:
         ctx.store.gold_digest,
         PIPELINE_VERSION,
         state.request.identifiers(),
+        state.request.as_of,
     )
 
 
@@ -75,6 +76,7 @@ def assemble(state: PipelineState, ctx: ScreenContext) -> Decision:
         pipeline_version=PIPELINE_VERSION,
         graph_digest=ctx.store.gold_digest,
         max_depth=screen_depth(state, ctx),
+        as_of=state.request.as_of,
         created_at=ctx.now(),
     )
 

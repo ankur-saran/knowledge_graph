@@ -140,9 +140,12 @@ def write_files(rows: dict[str, list[dict[str, str | None]]], directory: Path) -
     for dataset, file_name in FILES.items():
         path = directory / file_name
         with path.open("w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(
-                f, fieldnames=list(MODELS[dataset].model_fields), lineterminator="\n"
-            )
+            model = MODELS[dataset]
+            # A document states no period (Step 22): those columns are left out, so
+            # a published file keeps the bytes it had.
+            periods = {column for group in model.OPTIONAL_GROUPS for column in group}
+            fields = [name for name in model.model_fields if name not in periods]
+            writer = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
             writer.writeheader()
             for row in rows[dataset]:
                 writer.writerow({key: "" if value is None else value for key, value in row.items()})

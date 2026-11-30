@@ -51,6 +51,21 @@ class _Row(BaseModel):
     # Columns a file may leave out, all of them or none: read as empty when it does.
     # Added after files were written, so the files keep their bytes (Step 16).
     OPTIONAL_COLUMNS: ClassVar[tuple[str, ...]] = ()
+    # Further groups of columns, each left out whole or kept whole, apart from
+    # `OPTIONAL_COLUMNS` and from each other (Step 22's periods).
+    OPTIONAL_GROUPS: ClassVar[tuple[tuple[str, ...], ...]] = ()
+
+    @classmethod
+    def headers(cls) -> list[list[str]]:
+        """Every header a file of this row may have: all the columns, less any of the
+        optional groups."""
+        groups = [cls.OPTIONAL_COLUMNS, *cls.OPTIONAL_GROUPS]
+        groups = [group for group in groups if group]
+        found = []
+        for mask in range(2 ** len(groups)):
+            left_out = {c for i, group in enumerate(groups) if mask >> i & 1 for c in group}
+            found.append([name for name in cls.model_fields if name not in left_out])
+        return found
 
     source: NonEmptyStr
     source_record_id: NonEmptyStr
@@ -101,6 +116,7 @@ class EntityRow(_Row):
 
 class RelationshipRow(_Row):
     OPTIONAL_COLUMNS: ClassVar[tuple[str, ...]] = ("pct_low", "pct_high", "pct_bounds", "interest")
+    OPTIONAL_GROUPS: ClassVar[tuple[tuple[str, ...], ...]] = (("valid_from", "valid_to"),)
 
     subject_ref: NonEmptyStr
     object_ref: NonEmptyStr
@@ -115,6 +131,10 @@ class RelationshipRow(_Row):
     pct_high: Pct | None = None
     pct_bounds: PctBounds | None = None
     interest: Interest | None = None
+    # The period the edge was in force (Step 22): from `valid_from`, and no longer
+    # on `valid_to`. Empty is unknown or open.
+    valid_from: date | None = None
+    valid_to: date | None = None
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -141,15 +161,32 @@ class RelationshipRow(_Row):
                 raise ValueError("a range of one value is closed: '[]'")
             if self.pct is not None and not (point and self.pct == self.pct_high):
                 raise ValueError("pct and a range of other values")
+        if self.valid_from and self.valid_to and self.valid_to <= self.valid_from:
+            raise ValueError("valid_to must be after valid_from")
         return self
 
 
 class SanctionRow(_Row):
+    OPTIONAL_COLUMNS: ClassVar[tuple[str, ...]] = ("start_date", "end_date")
+
     entity_ref: NonEmptyStr
     program: NonEmptyStr
     list_date: date | None = None
     list_source: NonEmptyStr
+    # In force on the row's `as_of`.
     is_active: bool
+    # The period the designation was in force (Step 22): from `start_date`, lifted
+    # on `end_date`. Empty is unknown or open.
+    start_date: date | None = None
+    end_date: date | None = None
+
+    @model_validator(mode="after")
+    def _check_period(self) -> Self:
+        if self.start_date and self.end_date and self.end_date <= self.start_date:
+            raise ValueError("end_date must be after start_date")
+        if self.end_date is not None and self.is_active != (self.as_of < self.end_date):
+            raise ValueError("is_active must say whether the designation is in force on as_of")
+        return self
 
 
 class RepexRow(_Row):
@@ -200,8 +237,7 @@ def read_raw_rows[R: _Row](path: Path, model: type[R]) -> list[tuple[dict[str, s
     with path.open(encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
         expected = list(model.model_fields)
-        without = [name for name in expected if name not in model.OPTIONAL_COLUMNS]
-        if reader.fieldnames not in (expected, without):
+        if reader.fieldnames not in model.headers():
             raise ValueError(f"{path}: header is {reader.fieldnames}, expected {expected}")
         pairs = []
         for row in reader:

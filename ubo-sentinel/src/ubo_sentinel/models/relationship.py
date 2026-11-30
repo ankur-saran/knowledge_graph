@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 
@@ -73,6 +74,47 @@ def relationship_id(
     return short_id([subject_id, object_id, rel_type, is_ultimate, interest])
 
 
+def ended_relationship_id(
+    subject_id: str,
+    object_id: str,
+    rel_type: str,
+    is_ultimate: bool,
+    interest: str | None,
+    valid_from: str | None,
+    valid_to: str | None,
+) -> str:
+    """The id of an edge no longer in force on its record's `as_of` (Step 22).
+
+    Its period is part of it, so a stake held, sold and bought again is two
+    ended edges, and neither is the edge in force (which keeps `relationship_id`).
+    Dates are ISO text, or None.
+    """
+    current = relationship_id(subject_id, object_id, rel_type, is_ultimate, interest)
+    return short_id([current, "ended", valid_from, valid_to])
+
+
+def in_force(
+    on: date,
+    start: date | None,
+    end: date | None,
+    current: bool,
+    record_as_of: date,
+) -> bool:
+    """Whether an edge or a designation was in force on a date (Step 22).
+
+    A period is `[start, end)`: in force from its start, and no longer on its
+    end date (a PSC's `ceased_on`, OpenSanctions' `endDate`). A null start is
+    unknown or open, so in force. A null end is open for a record in force on
+    its own `as_of`; for one that is not (ended, on a date the source does not
+    state), it is in force on any day before that `as_of`, the cautious side.
+    """
+    if start is not None and on < start:
+        return False
+    if end is not None:
+        return on < end
+    return current or on < record_as_of
+
+
 class Relationship(BaseModel):
     """An edge, and the stake it states.
 
@@ -95,8 +137,18 @@ class Relationship(BaseModel):
     interest: Interest = "equity"
     basis: Basis
     is_ultimate: bool = False
+    # The period the edge is in force (Step 22): `[valid_from, valid_to)`, null
+    # unknown or open. Left out of the dump when null, so an edge without one is
+    # written as it was before.
+    valid_from: date | None = Field(default=None, exclude_if=lambda value: value is None)
+    valid_to: date | None = Field(default=None, exclude_if=lambda value: value is None)
     provenance: Provenance
     supporting_records: list[Provenance] = []
+
+    @property
+    def has_period(self) -> bool:
+        """True when the source states when the edge began or ended."""
+        return self.valid_from is not None or self.valid_to is not None
 
     @model_validator(mode="before")
     @classmethod
@@ -135,6 +187,12 @@ class Relationship(BaseModel):
                 raise ValueError("a range of one value is the exact stake `pct`")
         elif self.pct is not None:
             raise ValueError("an exact stake is a range of one value")
+        return self
+
+    @model_validator(mode="after")
+    def _check_period(self) -> Self:
+        if self.valid_from and self.valid_to and self.valid_to < self.valid_from:
+            raise ValueError("valid_to may not be before valid_from")
         return self
 
     @property

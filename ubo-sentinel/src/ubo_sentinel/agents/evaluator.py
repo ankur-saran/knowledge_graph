@@ -31,7 +31,7 @@ def screen_scenario(
     pick is asked for exactly where the scenario says, the expected paths are
     in the memo, and the guardrail has nothing to say.
     """
-    request = ScreenRequest(query=scenario.query, snapshot=snapshot)
+    request = ScreenRequest(query=scenario.query, snapshot=snapshot, as_of=scenario.as_of)
     extra: list[FieldDiff] = []
     started = time.perf_counter()
     outcome = supervisor.run(request, con, pack)

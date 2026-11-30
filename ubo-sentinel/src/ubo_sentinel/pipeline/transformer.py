@@ -14,7 +14,7 @@ import duckdb
 from ubo_sentinel import __version__
 from ubo_sentinel.models.canonical import canonical_json
 from ubo_sentinel.models.ontology import OntologyConfig
-from ubo_sentinel.models.relationship import relationship_id
+from ubo_sentinel.models.relationship import ended_relationship_id, relationship_id
 from ubo_sentinel.models.sanction import sanction_id
 from ubo_sentinel.pipeline.bronze import SnapshotSet, rows_digest, transaction
 from ubo_sentinel.pipeline.entity_linking import (
@@ -53,8 +53,9 @@ from ubo_sentinel.pipeline.sources import CONTEXT_DATASETS, SOURCE_RANK, SOURCE_
 # birth dates and nationalities on entities (Step 19). 8: OpenSanctions `Family`
 # and `Associate` as RELATED_TO edges, their ends in id order (Step 20). 9: vessels
 # and aircraft as entities, an edge whose upper end is one rejected, and stakes
-# held as trustee or as a firm member (Step 21).
-TRANSFORM_VERSION = 9
+# held as trustee or as a firm member (Step 21). 10: periods on edges and
+# designations, and ended edges kept (Step 22).
+TRANSFORM_VERSION = 10
 
 REJECT_UNRESOLVED_REF = "UNRESOLVED_REF"
 REJECT_SELF_LOOP = "SELF_LOOP_AFTER_MERGE"
@@ -93,6 +94,11 @@ _FUNCTIONS = {
     "ubo_relationship_id": (
         relationship_id,
         ["VARCHAR", "VARCHAR", "VARCHAR", "BOOLEAN", "VARCHAR"],
+        "VARCHAR",
+    ),
+    "ubo_ended_relationship_id": (
+        ended_relationship_id,
+        ["VARCHAR", "VARCHAR", "VARCHAR", "BOOLEAN", "VARCHAR", "VARCHAR", "VARCHAR"],
         "VARCHAR",
     ),
     "ubo_sanction_id": (sanction_id, ["VARCHAR", "VARCHAR", "VARCHAR"], "VARCHAR"),
@@ -195,8 +201,9 @@ def _create_mirrors(con: duckdb.DuckDBPyConnection) -> None:
         con.execute(f"CREATE OR REPLACE TEMP TABLE {mirror} AS SELECT * FROM {table} LIMIT 0")
 
 
-# Functions that may return NULL: a value that is not a country is no country.
-_NULLABLE = ("ubo_jurisdiction", "ubo_nationality")
+# Functions that may return NULL (a value that is not a country is no country), or
+# that read a NULL argument (an ended edge's open start).
+_NULLABLE = ("ubo_jurisdiction", "ubo_nationality", "ubo_ended_relationship_id")
 
 
 def register_functions(con: duckdb.DuckDBPyConnection) -> None:
@@ -622,23 +629,44 @@ def _write_relationships(
     )
     # One edge per id. The newest record that states a stake (a point or a range)
     # decides it; a later record without one does not erase a known stake. A
-    # voting stake is another edge than the equity stake of the same pair.
+    # voting stake is another edge than the equity stake of the same pair. A
+    # record no longer in force on its `as_of` is an ended edge (Step 22), whose
+    # id holds its period: never the edge in force, and one per period. An edge
+    # in force is in force from the earliest start its records state (none, when
+    # one states none) to the latest end, the cautious side.
     con.execute(
         f"""
         INSERT INTO stg_silver_relationships
         WITH keys AS (
             -- Each id is computed once, whatever the number of records of the edge.
-            SELECT subject_id, object_id, rel_type, is_ultimate, interest,
-                ubo_relationship_id(subject_id, object_id, rel_type, is_ultimate, interest) AS id
+            SELECT *, CASE WHEN is_current
+                THEN ubo_relationship_id(subject_id, object_id, rel_type, is_ultimate, interest)
+                ELSE ubo_ended_relationship_id(subject_id, object_id, rel_type, is_ultimate,
+                    interest, CAST(key_from AS VARCHAR), CAST(key_to AS VARCHAR))
+                END AS id
             FROM (
-                SELECT DISTINCT subject_id, object_id, rel_type, is_ultimate, interest
+                SELECT DISTINCT subject_id, object_id, rel_type, is_ultimate, interest,
+                    is_current, CASE WHEN NOT is_current THEN valid_from END AS key_from,
+                    CASE WHEN NOT is_current THEN valid_to END AS key_to
                 FROM stg_edges WHERE reject IS NULL
             )
         ), accepted AS (
             SELECT e.*, k.id
             FROM stg_edges e
-            JOIN keys k USING (subject_id, object_id, rel_type, is_ultimate, interest)
+            JOIN keys k ON k.subject_id = e.subject_id AND k.object_id = e.object_id
+                AND k.rel_type = e.rel_type AND k.is_ultimate = e.is_ultimate
+                AND k.interest = e.interest AND k.is_current = e.is_current
+                AND (e.is_current OR (k.key_from IS NOT DISTINCT FROM e.valid_from
+                    AND k.key_to IS NOT DISTINCT FROM e.valid_to))
             WHERE e.reject IS NULL
+        ), periods AS (
+            SELECT id,
+                CASE WHEN count(*) FILTER (WHERE valid_from IS NULL) = 0 THEN min(valid_from) END
+                    AS valid_from,
+                CASE WHEN count(*) FILTER (WHERE valid_to IS NULL) = 0 THEN max(valid_to) END
+                    AS valid_to,
+                bool_or(is_current) AS is_current
+            FROM accepted GROUP BY id
         ), ranked AS (
             SELECT *, row_number() OVER (
                 PARTITION BY id
@@ -654,8 +682,9 @@ def _write_relationships(
         )
         SELECT ?, w.id, w.subject_id, w.object_id, w.rel_type, w.pct,
             w.pct_low, w.pct_high, w.pct_bounds, w.interest, w.basis, w.is_ultimate,
+            p.valid_from, p.valid_to, p.is_current,
             {", ".join(f"w.{c.strip()}" for c in _PROV.split(","))}, s.supporting_records
-        FROM ranked w JOIN supporting s ON s.id = w.id
+        FROM ranked w JOIN supporting s ON s.id = w.id JOIN periods p ON p.id = w.id
         WHERE w.rn = 1
         """,
         [set_id],
@@ -703,7 +732,8 @@ def _write_sanctions(con: duckdb.DuckDBPyConnection, set_id: str) -> None:
             ) l ON l.end_id = d.entity_id
         )
         SELECT ?, ubo_sanction_id(source, source_record_id, reached_id), reached_id, entity_id,
-            program, list_date, list_source, is_active, match_type, match_confidence, {_PROV}
+            program, list_date, list_source, is_active, start_date, end_date, match_type,
+            match_confidence, {_PROV}
         FROM reached
         """,
         [set_id, set_id, set_id],
@@ -744,7 +774,7 @@ def _write_gaps(con: duckdb.DuckDBPyConnection, set_id: str) -> None:
         FROM (
             SELECT object_id, CAST(sum(pct) AS DECIMAL(18,4)) AS total
             FROM stg_silver_relationships
-            WHERE snapshot_set_id = ? AND rel_type = 'OWNS' AND pct IS NOT NULL
+            WHERE snapshot_set_id = ? AND rel_type = 'OWNS' AND pct IS NOT NULL AND is_current
             GROUP BY object_id HAVING sum(pct) > 100
         ) t JOIN stg_silver_entities e ON e.snapshot_set_id = ? AND e.id = t.object_id
         """,
@@ -762,7 +792,8 @@ def _write_gaps(con: duckdb.DuckDBPyConnection, set_id: str) -> None:
             SELECT *, CASE WHEN pct IS NOT NULL THEN CAST(pct AS VARCHAR)
                 ELSE left(pct_bounds, 1) || CAST(pct_low AS VARCHAR) || ','
                     || CAST(pct_high AS VARCHAR) || right(pct_bounds, 1) END AS stake
-            FROM stg_edges WHERE reject IS NULL AND pct_high IS NOT NULL
+            -- Records of an edge in force: an ended stake is history, not a disagreement.
+            FROM stg_edges WHERE reject IS NULL AND pct_high IS NOT NULL AND is_current
         ), conflicts AS (
             SELECT subject_id, object_id, rel_type, is_ultimate, interest,
                 list_sort(list(DISTINCT stake)) AS pcts
@@ -777,7 +808,7 @@ def _write_gaps(con: duckdb.DuckDBPyConnection, set_id: str) -> None:
                     ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
                 ) AS found
             FROM conflicts c JOIN stg_silver_relationships r
-                ON r.snapshot_set_id = ? AND r.subject_id = c.subject_id
+                ON r.snapshot_set_id = ? AND r.is_current AND r.subject_id = c.subject_id
                 AND r.object_id = c.object_id AND r.rel_type = c.rel_type
                 AND r.is_ultimate = c.is_ultimate AND r.interest = c.interest
         )
@@ -827,6 +858,8 @@ def _counts(con: duckdb.DuckDBPyConnection, set_id: str) -> dict[str, Any]:
         "link_blocks_skipped": count("stg_probes", "NOT tried"),
         "relationship_records": count("stg_relationships"),
         "relationships": count("stg_silver_relationships"),
+        # Of them, the edges no longer in force on their record's `as_of` (Step 22).
+        "ended_relationships": count("stg_silver_relationships", "NOT is_current"),
         "designations": count("stg_sanctions"),
         "sanctions": count("stg_silver_sanctions"),
         "reporting_exceptions": count("stg_silver_reporting_exceptions"),

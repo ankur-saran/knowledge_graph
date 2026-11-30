@@ -37,6 +37,12 @@ def test_nodes_edges_and_designations_are_silvers(con, graph_t0):
         ("graph_edges", "silver_relationships"),
         ("graph_sanctions", "silver_sanctions"),
     ):
+        if gold_table == "graph_edges":
+            # An ended edge is in Silver and in `graph_edges_ended` (Step 22).
+            ended = count(con, "graph_edges_ended", graph_t0)
+            assert ended == 1
+            assert count(con, gold_table, graph_t0) + ended == count(con, silver_table, graph_t0)
+            continue
         assert count(con, gold_table, graph_t0) == count(con, silver_table, graph_t0) > 0
     # Each link is stored once from each end.
     assert count(con, "graph_links", graph_t0) == 2 * count(con, "silver_entity_links", graph_t0)

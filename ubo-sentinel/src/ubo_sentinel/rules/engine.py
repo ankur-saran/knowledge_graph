@@ -832,6 +832,23 @@ class _Evaluation:
                 # It decides where the range alone makes the node it leads into possibly blocked.
                 relevant = every or upper_lower(edge)[1] in by_range
                 add("PCT_RANGE", edge.id, edge.provenance, relevant)
+        # An as-of screen (Step 22) states what it could not know: an edge or an
+        # applied designation whose source states no period was read as in force,
+        # the cautious side, on a date it may not have been.
+        if self.subgraph.as_of is not None:
+            for edge in self.edges:
+                if not edge.has_period:
+                    add(
+                        "HISTORY_UNKNOWN",
+                        edge.id,
+                        edge.provenance,
+                        every or edge.id in on_path_edges,
+                    )
+            for match in self.matches:
+                for record in applied(self.pack, match):
+                    if not record.has_period:
+                        relevant = every or match.entity_id in on_path_nodes
+                        add("HISTORY_UNKNOWN", match.entity_id, record.provenance, relevant)
         for record in self.subgraph.reporting_exceptions:
             if record.entity_id in self.upward:
                 relevant = every or record.entity_id in on_path_nodes

@@ -5,6 +5,7 @@ hop and only the result is turned into models.
 """
 
 import json
+from datetime import date
 from typing import Any
 
 from ubo_sentinel.graph.store import GraphStore, id_list
@@ -27,9 +28,29 @@ _NODE_COLUMNS = (
 )
 _EDGE_COLUMNS = (
     "id, subject_id, object_id, rel_type, pct, pct_low, pct_high, pct_bounds, interest,"
-    " basis, is_ultimate,"
+    " basis, is_ultimate, valid_from, valid_to,"
     f" {_PROVENANCE}, supporting_records"
 )
+
+
+def edge_table(as_of: date | None) -> str:
+    """SQL naming the edges a screen reads: `graph_edges`, those in force on the set's
+    own `as_of`; or, on a date (Step 22), every edge in force on it, ended or not.
+
+    In force is `models/relationship.py` `in_force()`: from `valid_from`, no longer
+    on `valid_to`; with no end stated, an edge in force on its record's `as_of`
+    stays so, and an ended one is in force on any day before that `as_of`.
+    """
+    if as_of is None:
+        return "graph_edges"
+    day = f"DATE '{as_of.isoformat()}'"
+    return (
+        "(SELECT * FROM (SELECT *, true AS is_current FROM graph_edges"
+        " UNION ALL SELECT *, false FROM graph_edges_ended)"
+        f" WHERE (valid_from IS NULL OR valid_from <= {day})"
+        f" AND CASE WHEN valid_to IS NOT NULL THEN {day} < valid_to"
+        f" ELSE is_current OR {day} < as_of END)"
+    )
 
 
 class UnknownEntity(LookupError):
@@ -74,11 +95,13 @@ def read_related(store: GraphStore, ids: list[str]) -> list[Relationship]:
     )
 
 
-def _neighbours(store: GraphStore, frontier: list[str], end: str) -> list[str]:
+def _neighbours(
+    store: GraphStore, frontier: list[str], end: str, table: str = "graph_edges"
+) -> list[str]:
     """The nodes one hop from `frontier`: `end` is the side of the edge to fetch."""
     other = "lower_id" if end == "upper_id" else "upper_id"
     rows = store.con.execute(
-        f"SELECT DISTINCT {end} FROM graph_edges"
+        f"SELECT DISTINCT {end} FROM {table}"
         f" WHERE snapshot_set_id = ? AND {other} IN {id_list()} ORDER BY {end}",
         [store.set_id, frontier],
     ).fetchall()
@@ -91,20 +114,23 @@ def extract_ego_graph(
     max_depth_up: int,
     max_depth_down: int,
     max_down_nodes: int = MAX_DOWN_NODES,
+    as_of: date | None = None,
 ) -> SubGraph:
     """The target, its owners and controllers up to `max_depth_up` hops, and some context below.
 
     Upward, every relation is followed, direct and ultimate; an ultimate-parent
-    edge is one hop. Raises `UnknownEntity`.
+    edge is one hop. With `as_of`, only the edges in force on that date (Step 22).
+    Raises `UnknownEntity`.
     """
     if not read_nodes(store, [entity_id]):
         raise UnknownEntity(f"No entity '{entity_id}' in snapshot set {store.set_id}.")
+    table = edge_table(as_of)
 
     # Upward: one query per hop. A node is placed once, so a cycle ends.
     depth_up = {entity_id: 0}
     frontier = [entity_id]
     for depth in range(1, max_depth_up + 1):
-        frontier = [n for n in _neighbours(store, frontier, "upper_id") if n not in depth_up]
+        frontier = [n for n in _neighbours(store, frontier, "upper_id", table) if n not in depth_up]
         if not frontier:
             break
         depth_up.update(dict.fromkeys(frontier, depth))
@@ -115,7 +141,7 @@ def extract_ego_graph(
     truncated_at = [
         node_id
         for (node_id,) in store.con.execute(
-            "SELECT DISTINCT lower_id FROM graph_edges WHERE snapshot_set_id = ?"
+            f"SELECT DISTINCT lower_id FROM {table} WHERE snapshot_set_id = ?"
             f" AND lower_id IN {id_list()} AND upper_id NOT IN {id_list()}",
             [store.set_id, frontier, up_ids],
         ).fetchall()
@@ -129,7 +155,7 @@ def extract_ego_graph(
     for _ in range(max_depth_down):
         found = [
             n
-            for n in _neighbours(store, frontier, "lower_id")
+            for n in _neighbours(store, frontier, "lower_id", table)
             if n not in depth_up and n not in down_ids
         ]
         room = max_down_nodes - len(down_ids)
@@ -147,6 +173,7 @@ def extract_ego_graph(
         f"(lower_id IN {id_list('$2')} AND upper_id IN {id_list('$2')})"
         f" OR (lower_id IN {id_list('$3')} AND upper_id IN {id_list('$4')})",
         [up_ids, down_ids, [entity_id, *down_ids]],
+        table=table,
     )
     # Family and associate relations between two upward nodes: the rules read
     # them between two holders of one node (`aggregate_related`).
@@ -166,6 +193,7 @@ def extract_ego_graph(
         reporting_exceptions=read_reporting_exceptions(store, up_ids),
         set_gaps=_set_gaps(store, up_ids),
         links=_links(store, up_ids),
+        as_of=as_of,
     )
 
 

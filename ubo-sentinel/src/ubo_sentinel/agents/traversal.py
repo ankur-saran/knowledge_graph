@@ -22,7 +22,11 @@ class TraversalAgent(BaseAgent):
 
     def run(self, state: PipelineState, ctx: ScreenContext) -> PipelineState:
         subgraph = queries.get_ownership_subgraph(
-            ctx.store, state.target_id, screen_depth(state, ctx), ctx.pack.max_depth_down
+            ctx.store,
+            state.target_id,
+            screen_depth(state, ctx),
+            ctx.pack.max_depth_down,
+            as_of=state.request.as_of,
         )
         # A cycle is a group of entities that own each other. Counting the
         # groups is linear; listing every cycle is not.

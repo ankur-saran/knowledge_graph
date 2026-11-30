@@ -120,3 +120,8 @@ fx_registry,s32-owner,2026-09-01,1.0,FXS32OWNER0000000000,RA-FX-PA,32-OWNER,Tess
 fx_list,s32-listed,2026-09-15,1.0,,,,Ombrecht Seaways S.A.,,PA,UNKNOWN,,LegalEntity,,
 fx_registry,s33-target,2026-09-01,1.0,FXS33TARGET000000000,RA-FX-GB,33-TARGET,Pellbrook Cider Presses Ltd,,GB,ACTIVE,ISSUED,LegalEntity,,
 fx_list,s33-trustee,2026-09-15,1.0,,,,Hedvig Sarrowmont,,GB,UNKNOWN,,Person,,
+fx_registry,s34-target,2026-09-01,1.0,FXS34TARGET000000000,RA-FX-GB,34-TARGET,Quillmere Dye Works Ltd,,GB,ACTIVE,ISSUED,LegalEntity,,
+fx_list,s34-owner,2026-09-15,1.0,,,,Ossian Vardeberg,,GB,UNKNOWN,,Person,,
+fx_registry,s35-target,2026-09-01,1.0,FXS35TARGET000000000,RA-FX-GB,35-TARGET,Corrowick Lime Kilns Ltd,,GB,ACTIVE,ISSUED,LegalEntity,,
+fx_registry,s35-buyer,2026-09-01,1.0,FXS35BUYER0000000000,RA-FX-GB,35-BUYER,Elsmere Quarry Partners Ltd,,GB,ACTIVE,ISSUED,LegalEntity,,
+fx_list,s35-seller,2026-09-15,1.0,,,,Draventhorn Mineral Trading LLC,,AE,UNKNOWN,,LegalEntity,,

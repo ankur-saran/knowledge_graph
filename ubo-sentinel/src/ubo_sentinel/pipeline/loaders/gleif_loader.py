@@ -56,6 +56,12 @@ GLEIF_RR = RealDataset(
             "Relationship.EndNode.NodeIDType",
             "Relationship.RelationshipType",
             "Relationship.RelationshipStatus",
+            # Its periods (Step 22): an ended relationship is kept with its dates.
+            *(
+                f"Relationship.Period.{i}.{field}"
+                for i in range(1, 6)
+                for field in ("startDate", "endDate", "periodType")
+            ),
         ),
         DELETED_AT,
     ),

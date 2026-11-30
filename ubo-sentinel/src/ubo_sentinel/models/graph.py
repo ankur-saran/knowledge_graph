@@ -1,5 +1,6 @@
 """What the query API returns: a subgraph around one entity, and the matches on it."""
 
+from datetime import date
 from typing import Any, Literal, Self
 
 import networkx as nx
@@ -248,6 +249,9 @@ class SubGraph(_Model):
     reporting_exceptions: list[ReportingException] = []
     set_gaps: list[SetGap] = []
     links: list[EntityLink] = []
+    # The date the graph was read as of (Step 22): only edges in force on it.
+    # None reads the set as it stands on its own `as_of`.
+    as_of: date | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("nodes")
     @classmethod

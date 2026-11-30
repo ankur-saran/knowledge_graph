@@ -13,13 +13,15 @@ import time
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import duckdb
 
 from ubo_sentinel.agents.audit import AuditAgent, DeterminismViolation, decision_id_of
 from ubo_sentinel.agents.base import (
+    AS_OF_AFTER_SET,
+    AsOfAfterSet,
     BaseAgent,
     ContractError,
     PipelineState,
@@ -110,6 +112,25 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def newest_as_of(store: GraphStore) -> date | None:
+    """The newest `as_of` of the set's snapshots: the last day the set can know."""
+    dates = [row["as_of_max"] for row in store.snapshot_info() if row["as_of_max"] is not None]
+    return max(dates, default=None)
+
+
+def check_as_of(request: ScreenRequest, store: GraphStore) -> None:
+    """Refuse a screen as of a day the set cannot know (Step 22): after its newest `as_of`."""
+    if request.as_of is None:
+        return
+    newest = newest_as_of(store)
+    if newest is None or request.as_of > newest:
+        raise AsOfAfterSet(
+            f"{AS_OF_AFTER_SET}: {request.as_of.isoformat()} is after the newest as_of of"
+            f" snapshot set {store.set_id} ({newest.isoformat() if newest else 'none'})."
+            " The set cannot know that day."
+        )
+
+
 class Supervisor:
     def __init__(
         self,
@@ -139,6 +160,7 @@ class Supervisor:
         require_command(self.ontology, request.role, "screen")
         pack = pack or load_rule_pack(pack_path(request.rule_pack))
         with GraphStore.open(request.snapshot, con) as store:
+            check_as_of(request, store)
             ctx = ScreenContext(
                 store=store, pack=pack, ontology=self.ontology, now=self.now, audit=self.audit
             )
