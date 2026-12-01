@@ -35,6 +35,7 @@ _BOLD_SPAN = re.compile(r"\*\*(.+?)\*\*")
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 # A figure, with its thousands grouped by commas or not ("62,500 paths", Step 23).
 _NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)|\d+(?:\.\d+)?")
+_NUMERIC_START = frozenset("0123456789+-.")
 
 
 def _leaves(value: Any) -> list[Any]:
@@ -64,6 +65,11 @@ def check_prose(text: str, memo: Memo) -> list[str]:
             continue
         if isinstance(leaf, float):
             numbers.add(Decimal(format_score(leaf)))
+        # A string that does not start like a number is no finite number, and the
+        # text's figures are finite: an id or a name is not tried (a large memo holds
+        # a hundred thousand of them, Step 23).
+        if isinstance(leaf, str) and leaf.lstrip()[:1] not in _NUMERIC_START:
+            continue
         try:
             numbers.add(Decimal(str(leaf)))
         except InvalidOperation:

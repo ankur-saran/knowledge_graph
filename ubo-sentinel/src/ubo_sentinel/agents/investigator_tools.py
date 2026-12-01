@@ -1,7 +1,8 @@
 """What the investigator's model may call (Step 14.3): an allow-list over `QUERIES`.
 
-`TOOLS` names ten of the fifteen queries. The others take an object, expose the
-log, return a whole ego graph, or belong to the monitor. No tool writes: none
+`TOOLS` names ten of the sixteen queries. The others take an object, expose the
+log, return a whole ego graph, belong to the monitor, or check citations in
+bulk. No tool writes: none
 screens, reviews or appends. Strict schemas cannot state a limit, so every
 limit here is enforced in code.
 
