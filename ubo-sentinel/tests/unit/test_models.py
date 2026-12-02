@@ -2,6 +2,8 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from ubo_sentinel.models import (
@@ -22,7 +24,7 @@ from ubo_sentinel.models import (
     sanction_id,
     sha256_hex,
 )
-from ubo_sentinel.models.canonical import short_id
+from ubo_sentinel.models.canonical import canonical_json_native, sha256_native, short_id
 from ubo_sentinel.models.entity import ASSET_TYPES, imo_number
 from ubo_sentinel.models.fixture_rows import RelationshipRow
 
@@ -350,6 +352,32 @@ def test_canonical_json_rejects_unknown_types():
 
 def test_sha256_hex_ignores_key_order():
     assert sha256_hex({"a": 1, "b": 2}) == sha256_hex({"b": 2, "a": 1})
+
+
+_JSON = st.recursive(
+    st.none()
+    | st.booleans()
+    | st.integers()
+    | st.floats(allow_nan=False, allow_infinity=False)
+    | st.text(),
+    lambda inner: st.lists(inner, max_size=5) | st.dictionaries(st.text(), inner, max_size=5),
+    max_leaves=40,
+)
+
+
+@given(_JSON)
+@settings(max_examples=500, deadline=None)
+def test_a_value_that_is_already_json_gives_the_same_bytes_either_way(value):
+    """Step 23: the audit log hashes JSON without the walk; the bytes may not move."""
+    assert canonical_json_native(value) == canonical_json(value)
+    assert sha256_native(value) == sha256_hex(value)
+
+
+def test_a_value_that_is_not_json_is_still_normalised_without_the_walk():
+    value = {"pct": Decimal("30"), "on": date(2026, 1, 2), "items": ("a", 1)}
+    assert canonical_json_native(value) == canonical_json(value)
+    with pytest.raises(TypeError):
+        canonical_json_native({"x": object()})
 
 
 # --- decision ---------------------------------------------------------------

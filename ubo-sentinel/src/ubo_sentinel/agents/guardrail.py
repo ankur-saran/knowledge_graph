@@ -39,11 +39,17 @@ _NUMERIC_START = frozenset("0123456789+-.")
 
 
 def _leaves(value: Any) -> list[Any]:
-    if isinstance(value, dict):
-        return [leaf for item in value.values() for leaf in _leaves(item)]
-    if isinstance(value, list):
-        return [leaf for item in value for leaf in _leaves(item)]
-    return [value]
+    """Every value in a JSON tree that is not a dict or a list (order does not matter)."""
+    found, stack = [], [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+        else:
+            found.append(item)
+    return found
 
 
 def check_prose(text: str, memo: Memo) -> list[str]:

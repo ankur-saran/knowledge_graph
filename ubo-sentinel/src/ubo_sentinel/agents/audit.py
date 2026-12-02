@@ -12,7 +12,7 @@ from ubo_sentinel import __version__
 from ubo_sentinel.agents.base import PIPELINE_VERSION, BaseAgent, PipelineState, ScreenContext
 from ubo_sentinel.agents.traversal import screen_depth
 from ubo_sentinel.audit.log import decision_of
-from ubo_sentinel.models.canonical import sha256_hex
+from ubo_sentinel.models.canonical import sha256_native
 from ubo_sentinel.models.decision import Decision, Recommendation, compute_decision_id
 from ubo_sentinel.models.engine_config import engine_config
 
@@ -112,7 +112,7 @@ class AuditAgent(BaseAgent):
 
         payload: dict[str, Any] = {
             "decision": decision.model_dump(mode="json"),
-            "payload_sha256": sha256_hex(decision.canonical_payload()),
+            "payload_sha256": sha256_native(decision.canonical_payload()),
             # Everything replay needs that the decision does not hold: the pack's
             # values (its file may change), and how the query became the target.
             "rule_pack": ctx.pack.model_dump(mode="json"),

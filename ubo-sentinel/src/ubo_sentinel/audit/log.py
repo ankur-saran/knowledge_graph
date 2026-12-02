@@ -32,7 +32,7 @@ from ubo_sentinel.models.audit_event import (
     AuditEvent,
     EventType,
 )
-from ubo_sentinel.models.canonical import canonical_json, sha256_hex
+from ubo_sentinel.models.canonical import canonical_json, canonical_json_native, sha256_native
 from ubo_sentinel.models.decision import Decision, DecisionStatus, FinalOutcome
 from ubo_sentinel.models.ontology import OntologyConfig, require_decision_right, require_write
 
@@ -88,7 +88,8 @@ def var_dir() -> Path:
 
 def event_hash(record: dict[str, Any]) -> str:
     """The hash of an event in its JSON form, whether or not it holds one already."""
-    return sha256_hex({key: value for key, value in record.items() if key != "hash"})
+    # A record is JSON: read from the file, or an event dumped in JSON mode.
+    return sha256_native({key: value for key, value in record.items() if key != "hash"})
 
 
 @dataclass(frozen=True)
@@ -133,7 +134,7 @@ class _Ledger:
             if decision.decision_id != decision_id or decision.status != "RECOMMENDED":
                 return "the recommendation holds another decision"
             recorded = payload.get("payload_sha256")
-            if recorded is not None and recorded != sha256_hex(decision.canonical_payload()):
+            if recorded is not None and recorded != sha256_native(decision.canonical_payload()):
                 return "payload_sha256 is not the hash of the decision"
         elif event_type in REVIEW_EVENTS:
             if status is None:
@@ -430,7 +431,7 @@ class AuditLog:
             if problem:
                 raise ValueError(f"Decision {decision_id}: {problem}.")
             with self.path.open("ab") as f:
-                f.write(canonical_json(record) + b"\n")
+                f.write(canonical_json_native(record) + b"\n")
                 f.flush()
                 os.fsync(f.fileno())
         # From the events already in hand: the log is not read a second time.
