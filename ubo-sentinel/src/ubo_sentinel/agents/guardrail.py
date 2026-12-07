@@ -52,6 +52,13 @@ def _leaves(value: Any) -> list[Any]:
     return found
 
 
+def _add_number(numbers: set[Decimal], value: Any) -> None:
+    try:
+        numbers.add(Decimal(str(value)))
+    except InvalidOperation:
+        pass
+
+
 def check_prose(text: str, memo: Memo) -> list[str]:
     """Faults of a text about a memo: a name, id, date or number the memo does not hold.
 
@@ -59,27 +66,41 @@ def check_prose(text: str, memo: Memo) -> list[str]:
     code is in backticks. It is checked the same way whoever wrote it, so the
     check also serves prose a model writes (Step 13).
     """
-    leaves = _leaves(memo.model_dump(mode="json"))
-    strings = {leaf for leaf in leaves if isinstance(leaf, str)}
+    # Each distinct value once, by its exact type, so 1, True and 1.0 stay apart: a
+    # large memo holds three hundred thousand values, most of them repeated (Step 23).
+    strings: set[str] = set()
+    ints: set[int] = set()
+    floats: set[float] = set()
+    other: list[Any] = []
+    for leaf in _leaves(memo.model_dump(mode="json")):
+        kind = type(leaf)
+        if kind is str:
+            strings.add(leaf)
+        elif kind is int:
+            ints.add(leaf)
+        elif kind is float:
+            floats.add(leaf)
+        elif kind is not bool and leaf is not None:
+            other.append(leaf)
+    numbers: set[Decimal] = {Decimal(str(value)) for value in ints}
+    for value in floats:
+        numbers.update((Decimal(format_score(value)), Decimal(str(value))))
+    for value in other:
+        if isinstance(value, str):
+            strings.add(value)
+        elif isinstance(value, float):
+            numbers.add(Decimal(format_score(value)))
+        if not isinstance(value, str | bool):
+            _add_number(numbers, value)
+    for value in strings:
+        # A string that does not start like a number is no finite number, and the
+        # text's figures are finite: an id or a name is not tried.
+        if value.lstrip()[:1] in _NUMERIC_START:
+            _add_number(numbers, value)
     # What the renderer makes of a value: a short hash, a citation's record.
     strings.add(memo.rule_pack.hash[:16])
     for citation in memo.citations():
         strings.update(_CODE_SPAN.findall(cite(citation)))
-    numbers: set[Decimal] = set()
-    for leaf in leaves:
-        if isinstance(leaf, bool) or leaf is None:
-            continue
-        if isinstance(leaf, float):
-            numbers.add(Decimal(format_score(leaf)))
-        # A string that does not start like a number is no finite number, and the
-        # text's figures are finite: an id or a name is not tried (a large memo holds
-        # a hundred thousand of them, Step 23).
-        if isinstance(leaf, str) and leaf.lstrip()[:1] not in _NUMERIC_START:
-            continue
-        try:
-            numbers.add(Decimal(str(leaf)))
-        except InvalidOperation:
-            pass
 
     faults = set()
     if any(span not in strings for span in _CODE_SPAN.findall(text)):

@@ -38,8 +38,7 @@ def _normalise(obj: Any) -> Any:
         }
     if kind is list:
         return [
-            value if type(value) in _NATIVE or value is None else _normalise(value)
-            for value in obj
+            value if type(value) in _NATIVE or value is None else _normalise(value) for value in obj
         ]
     if isinstance(obj, BaseModel):
         return _normalise(obj.model_dump())
