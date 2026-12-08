@@ -7,7 +7,9 @@ stage is held to a bound some four times what it took when this was written
 8-core laptop): far enough above to survive a busy machine, near enough to
 catch a join or a block search that turned quadratic.
 
-The outcomes are checked too, so the bounds are not met by doing less.
+The outcomes are checked too, so the bounds are not met by doing less. The bounds
+are not held when coverage traces the run (`pytest --cov`), which times the tracer;
+`uv run pytest` and `uv run pytest -m slow tests/integration/test_scale.py` hold them.
 """
 
 import time
@@ -51,6 +53,24 @@ SCREEN_P95_BOUND = 2.0
 SEARCH_P95_BOUND = 0.5
 # Step 23: the dense group's target, above which there are more than 50 000 paths.
 DENSE_SCREEN_BOUND = 5.0
+
+
+def _coverage_measures() -> bool:
+    """Whether coverage is tracing this run (`pytest --cov`)."""
+    try:
+        import coverage
+    except ImportError:
+        return False
+    return coverage.Coverage.current() is not None
+
+
+def assert_within(seconds: float, bound: float, detail: object) -> None:
+    """A time bound, held unless coverage is tracing the run: its tracer makes the
+    Python of a screen two to three times slower, so it would be timed, not the code.
+    The outcomes are checked whatever the run."""
+    if not _coverage_measures():
+        assert seconds < bound, detail
+
 
 # (group, company) -> (recommendation, reasons, gaps it must have).
 SCREENS = {
@@ -129,7 +149,7 @@ def test_name_blocks_stay_bounded(world):
     [("ingest", INGEST_BOUND), ("silver", SILVER_BOUND), ("gold", GOLD_BOUND)],
 )
 def test_each_stage_is_within_its_bound(world, stage, bound):
-    assert world[1][stage] < bound, world[1]
+    assert_within(world[1][stage], bound, world[1])
 
 
 def test_screens_are_right_and_within_their_bound(scale_db, ontology, tmp_path):
@@ -152,7 +172,7 @@ def test_screens_are_right_and_within_their_bound(scale_db, ontology, tmp_path):
     finally:
         con.close()
     assert wrong == []
-    assert percentile(seconds, 0.95) < SCREEN_P95_BOUND, seconds
+    assert_within(percentile(seconds, 0.95), SCREEN_P95_BOUND, seconds)
 
 
 def test_a_dense_group_is_screened_without_enumerating_its_paths(scale_db, ontology, tmp_path):
@@ -178,7 +198,7 @@ def test_a_dense_group_is_screened_without_enumerating_its_paths(scale_db, ontol
     assert memo["paths_total"] == DENSE_PATHS > 50_000
     assert len(decision.paths) == 20
     assert memo["coverage"]["nodes_checked"] == DENSE_ENTITIES
-    assert seconds < DENSE_SCREEN_BOUND, seconds
+    assert_within(seconds, DENSE_SCREEN_BOUND, seconds)
 
 
 def test_searches_find_their_company_within_their_bound(scale_db):
@@ -194,4 +214,4 @@ def test_searches_find_their_company_within_their_bound(scale_db):
         assert resolve(store, "Qorvantine Blusk Holdings Ltd") == []
         seconds.append(time.perf_counter() - started)
     assert wrong == []
-    assert percentile(seconds, 0.95) < SEARCH_P95_BOUND, seconds
+    assert_within(percentile(seconds, 0.95), SEARCH_P95_BOUND, seconds)
