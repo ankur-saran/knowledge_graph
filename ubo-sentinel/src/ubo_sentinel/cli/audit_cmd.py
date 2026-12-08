@@ -8,6 +8,7 @@ import typer
 import yaml
 from pydantic import ValidationError
 
+from ubo_sentinel.agents.change_monitor import unmonitored_lines
 from ubo_sentinel.audit.log import AuditChainError, AuditLog, var_dir
 from ubo_sentinel.audit.replay import UnknownDecision, replay_decision
 from ubo_sentinel.cli.app import ONTOLOGY_PATH, app, require_role
@@ -63,6 +64,8 @@ def verify(
     statuses = Counter(decision.status for decision in log.decisions()) if report.intact else {}
     records = log.records() if report.intact else []
     runs = sum(record["event_type"] == "MONITOR_RUN" for record in records)
+    # A warning, not a fault of the chain: the exit code is the chain's (Step 24).
+    warnings = unmonitored_lines(log) if report.intact else []
 
     if as_json:
         typer.echo(
@@ -74,6 +77,7 @@ def verify(
                     "problems": problems,
                     "decisions": dict(sorted(statuses.items())),
                     "monitor_runs": runs,
+                    "warnings": warnings,
                 },
                 indent=2,
             )
@@ -90,6 +94,8 @@ def verify(
             )
         if runs:
             typer.echo(f"Monitor runs: {runs}")
+        for line in warnings:
+            typer.echo(line)
     if problems:
         raise typer.Exit(code=1)
 

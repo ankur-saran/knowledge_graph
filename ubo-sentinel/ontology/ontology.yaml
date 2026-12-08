@@ -64,13 +64,13 @@ provenance:
 # registers it. Only `reviewer` may hold decision rights.
 roles:
   analyst:
-    commands: [screen, monitor, ui, export-neo4j, annotate, investigate, extract]
+    commands: [screen, screen-batch, monitor, ui, export-neo4j, annotate, investigate, extract]
     masked_fields:
       Person: [legal_name, aliases, registration_number, lei, birth_dates, nationalities]
     read_only: false
     decision_rights: []
   reviewer:
-    commands: [screen, review, monitor, audit-verify, audit-replay, audit-replay-annotation,
+    commands: [screen, screen-batch, review, monitor, audit-verify, audit-replay, audit-replay-annotation,
                audit-replay-investigation, audit-replay-extraction, investigate, ui,
                export-neo4j, annotate, extract, extract-review]
     masked_fields: {}
@@ -84,7 +84,8 @@ roles:
     read_only: true
     decision_rights: []
   engineer:
-    commands: [download, ingest, refresh, sample, normalize, build-graph, eval, bench, monitor, audit-verify, ui]
+    commands: [download, ingest, refresh, sample, normalize, build-graph, eval, bench, monitor, audit-verify, ui,
+               schedule-install, schedule-show, schedule-remove]
     masked_fields: {}
     read_only: false
     decision_rights: []

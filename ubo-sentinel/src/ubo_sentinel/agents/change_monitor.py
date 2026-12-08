@@ -48,6 +48,7 @@ from ubo_sentinel.models.memo import Memo
 from ubo_sentinel.models.ontology import OntologyConfig
 from ubo_sentinel.pipeline import bronze
 from ubo_sentinel.pipeline.bronze import SnapshotSet, resolve_set
+from ubo_sentinel.pipeline.db import connect, db_path
 from ubo_sentinel.pipeline.differ import SetNotBuilt, diff_sets
 from ubo_sentinel.rules.pack import DEFAULT_PACK
 
@@ -478,6 +479,54 @@ def recorded_run(log: AuditLog, run_id: str) -> MonitorRun | None:
 def runs(log: AuditLog) -> list[dict[str, Any]]:
     """Every monitor run on record, oldest first."""
     return [record for record in log.records() if record["event_type"] == RUN_EVENT]
+
+
+def monitored_sets(log: AuditLog) -> set[str]:
+    """The sets a monitor run on record compared with (its current set)."""
+    return {record["payload"]["run"]["curr_set_id"] for record in runs(log)}
+
+
+def unmonitored_real(log: AuditLog, con: duckdb.DuckDBPyConnection) -> str | None:
+    """The accepted `real` set when no monitor run on record compared with it, else None.
+
+    Ongoing screening is an obligation (Step 24): once the quality check accepts
+    a set, the decisions on record are owed a comparison with it, and the chain
+    shows whether one was made. Only the set `real` names is owed one: a run
+    against a later set covers the decisions an earlier one would have queued.
+    """
+    try:
+        current = resolve_set(con, bronze.ALIAS_REAL)
+    except (bronze.UnknownSnapshotSet, duckdb.CatalogException):
+        # No real set accepted, or a database that holds no set at all.
+        return None
+    if current.snapshot_set_id in monitored_sets(log):
+        return None
+    return current.snapshot_set_id
+
+
+def unmonitored_lines(log: AuditLog) -> list[str]:
+    """The warning `ubo audit verify` and the review queue print, or [].
+
+    Opens the database read-only for the check alone; a database that is not
+    there holds no accepted set, and one a writer holds is said not checked.
+    """
+    if not db_path().exists():
+        return []
+    try:
+        con = connect(read_only=True)
+    except duckdb.Error as exc:
+        return [f"Monitoring not checked: the database cannot be read now ({type(exc).__name__})."]
+    try:
+        set_id = unmonitored_real(log, con)
+    finally:
+        con.close()
+    if set_id is None:
+        return []
+    return [
+        f"WARNING: the accepted real set {set_id} has no monitor run against it: the"
+        " decisions on record were not compared with it. Run `ubo monitor`"
+        " (or `ubo refresh --monitor`)."
+    ]
 
 
 class _AlreadyRecorded(Exception):

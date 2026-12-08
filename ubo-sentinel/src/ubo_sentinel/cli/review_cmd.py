@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 import yaml
 
+from ubo_sentinel.agents.change_monitor import unmonitored_lines
 from ubo_sentinel.agents.guardrail import check_render
 from ubo_sentinel.audit.log import AuditChainError, AuditLog
 from ubo_sentinel.audit.review import (
@@ -76,6 +77,9 @@ def _queue(log: AuditLog, role: str, ontology: OntologyConfig) -> None:
         typer.echo(f"{len(failed)} screens failed and were not run again: not screened.")
         for record in failed:
             typer.echo(f"  {record['decision_id']}  {record['created_at']}  {record['note']}")
+    # Reads the quality check's record, never the graph (Step 24).
+    for line in unmonitored_lines(log):
+        typer.echo(line)
 
 
 @app.command()

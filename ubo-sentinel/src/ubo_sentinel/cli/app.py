@@ -74,6 +74,7 @@ def main(
 from ubo_sentinel.cli import (  # noqa: E402, F401
     annotate_cmd,
     audit_cmd,
+    batch_cmd,
     bench_cmd,
     build_graph_cmd,
     download_cmd,
@@ -87,6 +88,7 @@ from ubo_sentinel.cli import (  # noqa: E402, F401
     refresh_cmd,
     review_cmd,
     sample_cmd,
+    schedule_cmd,
     screen_cmd,
     ui_cmd,
 )

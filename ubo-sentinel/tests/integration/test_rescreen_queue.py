@@ -1,13 +1,15 @@
 """The change monitor through the commands: list and graph changes, the queue, the re-screens."""
 
 import json
+import sys
 
 import pytest
 from e2e import cli, screen_gold, start_cli
 
+from ubo_sentinel import schedule
 from ubo_sentinel.agents import change_monitor as cm
 from ubo_sentinel.agents.supervisor import Supervisor
-from ubo_sentinel.audit.log import AuditLog
+from ubo_sentinel.audit.log import AuditLog, var_dir
 from ubo_sentinel.audit.review import review_decision
 from ubo_sentinel.pipeline.bronze import resolve_set
 from ubo_sentinel.pipeline.db import connect
@@ -164,3 +166,83 @@ def test_a_set_that_is_not_built_is_named_with_the_command_to_run(fresh_db):
     con.close()
     result = cli("monitor")
     assert result.exit_code == 1 and f"ubo build-graph --snapshot {t1}" in result.output
+
+
+# --- the daily cycle (Step 24) -------------------------------------------------------------
+
+
+def real_of(output):
+    """The set `real` names, as `ubo refresh` prints it."""
+    line = next(line for line in output.splitlines() if line.split()[:2] == ["real", "->"])
+    return line.split()[2]
+
+
+def run_logs():
+    return sorted((var_dir() / "logs").glob("*.json"))
+
+
+def test_refresh_monitor_records_a_run_against_the_accepted_set(
+    publishers, ontology, tmp_path, monkeypatch
+):
+    plain = cli("refresh")
+    assert plain.exit_code == 0, plain.output
+    real = real_of(plain.output)
+    assert run_logs() == []  # only the daily cycle writes a run log
+
+    # Accepted and never monitored: the audit and the review queue say so.
+    warning = f"the accepted real set {real} has no monitor run against it"
+    verified = cli("audit", "verify")
+    assert verified.exit_code == 0 and warning in verified.output
+    assert json.loads(cli("audit", "verify", "--json").output)["warnings"]
+    assert warning in cli("review", "--role", "reviewer").output
+
+    notice = tmp_path / "notify.py"
+    notice.write_text(
+        "import pathlib, sys\n"
+        f"pathlib.Path({str(tmp_path / 'notified.txt')!r}).write_text(sys.argv[1])\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(schedule.NOTIFY_ENV_VAR, f'"{sys.executable}" "{notice}"')
+    result = cli("refresh", "--monitor")
+    assert result.exit_code == 0, result.output
+    assert "Monitor run " in result.output and "(recorded)" in result.output
+    assert "Notify: sent." in result.output
+
+    runs = cm.runs(AuditLog())
+    assert len(runs) == 1 and runs[0]["payload"]["run"]["curr_set_id"] == real
+    assert (runs[0]["actor"], runs[0]["role"]) == (cm.MONITOR_ACTOR, "engineer")
+    (log_path,) = run_logs()
+    body = json.loads(log_path.read_text(encoding="utf-8"))
+    assert (body["status"], body["exit_code"], body["snapshot_set_id"]) == ("ok", 0, real)
+    assert body["monitor"]["run_id"] == runs[0]["decision_id"].removeprefix("monitor:")
+    assert set(body["counts"]) >= {"entities", "active_designations"}
+    assert (tmp_path / "notified.txt").read_text() == str(log_path)
+
+    # Monitored: no warning. Run again: the same run, nothing appended.
+    assert warning not in cli("audit", "verify").output
+    events = len(AuditLog().records())
+    again = cli("refresh", "--monitor")
+    assert again.exit_code == 0 and "already on record, unchanged" in again.output
+    assert len(AuditLog().records()) == events
+
+
+def test_a_refresh_monitor_that_fails_still_leaves_its_log(tmp_path, monkeypatch):
+    monkeypatch.delenv(schedule.NOTIFY_ENV_VAR, raising=False)
+    result = cli("refresh", "--monitor", "--path", tmp_path)
+    assert result.exit_code == 1 and "Ingest failed" in result.output
+    (log_path,) = run_logs()
+    body = json.loads(log_path.read_text(encoding="utf-8"))
+    assert (body["status"], body["exit_code"], body["error_type"]) == ("failed", 1, "IngestError")
+    assert cm.runs(AuditLog()) == []
+
+
+def test_monitoring_is_not_checked_without_a_database_or_while_a_writer_holds_it(fresh_db):
+    assert cm.unmonitored_lines(AuditLog()) == []  # no database yet
+    fresh_db("t0")
+    assert cm.unmonitored_lines(AuditLog()) == []  # no real set accepted
+    writer = connect()
+    try:
+        lines = cm.unmonitored_lines(AuditLog())
+    finally:
+        writer.close()
+    assert lines[0].startswith("Monitoring not checked")

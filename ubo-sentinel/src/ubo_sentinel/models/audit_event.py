@@ -23,6 +23,7 @@ EventType = Literal[
     "INVESTIGATED",
     "EXTRACTED",
     "EXTRACTION_REVIEWED",
+    "BATCH_RUN",
 ]
 
 # Events that record a run, not a decision: their `decision_id` is `<kind>:<run id>`
@@ -31,12 +32,14 @@ EventType = Literal[
 # for a query (Step 13.5). `INVESTIGATED` records one investigation of a
 # recommended decision, named in `payload.decision_id` (Step 14).
 # `EXTRACTED` records one reading of a document and the holdings proposed from it (Step 15).
-RUN_EVENTS = frozenset({"MONITOR_RUN", "INTAKE_ASSISTED", "INVESTIGATED", "EXTRACTED"})
+# `BATCH_RUN` records one batch of screens and what each row came to (Step 24).
+RUN_EVENTS = frozenset({"MONITOR_RUN", "INTAKE_ASSISTED", "INVESTIGATED", "EXTRACTED", "BATCH_RUN"})
 RUN_PREFIX = {
     "MONITOR_RUN": "monitor:",
     "INTAKE_ASSISTED": "intake:",
     "INVESTIGATED": "investigation:",
     "EXTRACTED": "extraction:",
+    "BATCH_RUN": "batch:",
 }
 # An annotation is recorded once: the ledger keeps its id under this prefix.
 ANNOTATION_KEY = "annotation:"

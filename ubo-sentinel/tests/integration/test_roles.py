@@ -7,6 +7,7 @@ from e2e import cli, person_pii, screen_gold
 from llm_fakes import FakeClient, good_prose
 from real_format import SAMPLES
 
+from ubo_sentinel import schedule
 from ubo_sentinel.agents import investigator, llm_prose
 from ubo_sentinel.agents import supervisor as supervisor_module
 from ubo_sentinel.agents.base import ScreenRequest
@@ -50,6 +51,12 @@ ARGS = {
     "build-graph": ["build-graph"],
     "eval": ["eval", "--suite", "er"],
     "screen": ["screen", "Acme Trading FZE", "--actor", "someone"],
+    # One row that resolves: every row screened, so a permitted role exits 0.
+    "screen-batch": ["screen-batch", "--file", "tests/data/batch_one.csv", "--actor", "someone"],
+    # The scheduler is a fake here: no task or cron line is written.
+    "schedule-install": ["schedule", "install", "--daily", "06:30"],
+    "schedule-show": ["schedule", "show"],
+    "schedule-remove": ["schedule", "remove"],
     "review": ["review"],
     # Records nothing, so every role may run it: `auditor` is read-only.
     "monitor": ["monitor", "--dry-run"],
@@ -78,8 +85,11 @@ ARGS = {
 
 @pytest.mark.parametrize("role", ROLES)
 @pytest.mark.parametrize("command", sorted(ARGS))
-def test_each_role_runs_exactly_its_commands(fresh_db, publishers, ontology, command, role):
+def test_each_role_runs_exactly_its_commands(
+    fresh_db, publishers, ontology, monkeypatch, command, role
+):
     assert set(ARGS) == registered_commands()
+    monkeypatch.setattr(schedule, "run_command", lambda args, stdin=None: (0, ""))
     fresh_db("t0")
     log = AuditLog()
     decision = Supervisor(ontology, log).run(ScreenRequest(query="Vostrek Maritime LLC")).decision

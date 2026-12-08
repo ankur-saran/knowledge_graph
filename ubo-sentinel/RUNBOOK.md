@@ -177,6 +177,31 @@ uv run ubo eval --suite extraction --snapshot fixtures
 
 A holder the graph does not have is created by the reviewer (`--owner-new "Name;Person;IT"`). An indirect stake or a stake of votes is shown and never accepted. `--action revoke --reason …` and the next publish take a holding out again; nothing is deleted from the log. The UI's Extraction review tab shows each proposal on its page, the quote between « ».
 
+## 9. The daily cycle and batch screening (Step 24)
+
+Ongoing screening runs itself: an engineer schedules one job, and each day it refreshes the real data and records which decisions the new data may move. It never re-screens: a re-screen is made by a person, with a role.
+
+```
+uv run ubo schedule install --daily 06:30                     # engineer: a Task Scheduler task, or a cron line
+uv run ubo schedule show                                       # what the scheduler holds
+uv run ubo refresh --monitor                                   # what the job runs (as --role engineer)
+uv run ubo monitor --autorun --role analyst --actor a.analyst  # a person screens the queue again
+uv run ubo review --role reviewer                              # the re-screens wait here
+uv run ubo schedule remove
+```
+
+1. `ubo refresh --monitor` downloads, builds and checks the set. Only when the check accepts it does it diff the set against the sets of the decisions on record and record the queue (one `MONITOR_RUN`); a refused set is not compared.
+2. Each run writes `var/logs/<date>.json` (counts, ids and statuses; never a name), even when it fails. Set `UBO_NOTIFY_CMD` in the environment the scheduler starts the job with, and it is run with that file's path as its last argument (for example a script that sends the file to a channel you choose). Nothing else opens the network.
+3. `ubo audit verify` and the review queue warn while the accepted `real` set has no monitor run against it: the decisions on record are owed that comparison.
+
+Many entities at once (analyst or reviewer):
+
+```
+uv run ubo screen-batch --file eval/batch_sample.csv --snapshot fixtures --role analyst --actor a.analyst
+```
+
+The file's columns are `query`, `lei`, `registration_number`, `jurisdiction`, `target_id` and `rule_pack` (any of them; a row's `rule_pack` overrides `--rule-pack`). Each row is an ordinary screen: the same decision `ubo screen` makes, recorded once. A row with several candidates is listed with their ids and nothing is picked: give that row a `target_id` and run the file again. A row whose screen fails is a `SCREEN_FAILED` event and the batch goes on. The results, masked for the role, are in `var/batch/<batch id>/results.csv` and `results.json`; the batch is one `BATCH_RUN` event. Exit 0: every row screened; 3: some need a pick; 1: a screen failed or a row could not be run. Running the same file again appends nothing.
+
 ## Troubleshooting
 
 | Message | Do |
@@ -188,3 +213,5 @@ A holder the graph does not have is created by the reviewer (`--owner-new "Name;
 | `The audit log does not verify` | Nothing is shown or recorded on a broken chain. `ubo audit verify` names the first line that fails. |
 | The UI cannot read the ontology | Start it with `uv run ubo ui` from `ubo-sentinel/`, or set `UBO_ONTOLOGY`. |
 | A database lock error during `ubo ingest` | The UI holds no connection while idle; wait for a screen in progress to finish. |
+| `Monitoring not checked: the database cannot be read now` | A refresh (the daily job) holds the database as its writer; run `ubo audit verify` again when it ends. |
+| `WARNING: the accepted real set … has no monitor run` | Run `ubo monitor` (or `ubo refresh --monitor`). A monitor run that fails with `built by other code` needs the older set rebuilt first (above). |
